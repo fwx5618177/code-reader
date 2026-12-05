@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { splitFrontmatter } from '@code-reader/vault-views/markdown-frontmatter';
 import { launch, reloadWithData, waitFor } from './cdp.mjs';
 
 const vault = realpathSync(mkdtempSync(join(tmpdir(), 'code-reader-daily-e2e-')));
@@ -56,8 +57,9 @@ try {
   await waitFor(() => existsSync(path));
   await waitFor(() => app.exists(`[role="tab"][title="${day}"][aria-selected="true"]`));
   const source = readFileSync(path, 'utf8');
-  assert.match(source, /tags:\s*\[\s*工作,\s*日记\s*\]/u);
-  assert(source.includes('owner: workspace'));
+  const { data } = splitFrontmatter(source);
+  assert.deepEqual(data.tags, ['工作', '日记']);
+  assert.equal(data.owner, 'workspace');
   assert(source.includes(`# ${day}`));
   assert(source.includes(`日期 ${day.replaceAll('-', '/')}`));
   assert(source.includes('- [ ] 复盘'));

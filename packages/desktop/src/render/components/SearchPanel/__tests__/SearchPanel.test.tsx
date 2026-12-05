@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { SubscribeQuery } from '@code-reader/vault-search/react';
 import type { HybridSearchResult } from '../../../types/electron';
 import type { DocumentSearchResult } from '../../../lib/writing';
@@ -237,7 +237,7 @@ describe('SearchPanel', () => {
     await act(async () => vi.advanceTimersByTimeAsync(300));
     expect(subscribe).toHaveBeenCalledWith('tag:#研究', expect.any(Number), expect.any(Function));
     act(() => requests[0]!.receive({ hits: [{ path: '项目/甲.md' }], total: 1 }));
-    fireEvent.click(screen.getByRole('option'));
+    fireEvent.click(within(screen.getByRole('listbox', { name: '知识库查询结果' })).getByRole('option'));
     expect(open).toHaveBeenCalledWith('项目/甲.md', undefined);
   });
 
