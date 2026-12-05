@@ -1,13 +1,15 @@
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import type { UserConfig } from 'vite';
+import type { InlineConfig } from 'vitest';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 
-export default defineConfig({
+export default {
   base: './',
+  test: { setupFiles: ['./src/test/setup-dom.ts'] },
   plugins: [react(), {
     name: 'mobile-content-policy',
     apply: 'build',
@@ -32,4 +34,4 @@ export default defineConfig({
       }
     },
   }],
-});
+} satisfies UserConfig & { test: InlineConfig };

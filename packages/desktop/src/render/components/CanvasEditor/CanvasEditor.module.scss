@@ -86,7 +86,8 @@
 .surface {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  // 画布位移由相机控制，阻止焦点变化时浏览器另外滚动画布。
+  overflow: clip;
   touch-action: none;
   cursor: grab;
   user-select: none;

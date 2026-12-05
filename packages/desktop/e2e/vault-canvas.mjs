@@ -41,10 +41,20 @@ export async function checkCanvas(app, root, openByTitle) {
     const panel = document.querySelector('[role="tab"][title="出链"]')?.closest('aside');
     return panel?.textContent.includes('本地资料') && panel.textContent.includes('封面.png');
   }), { message: '出链面板未显示画布引用' });
+  await app.click('aside:has([role="tab"][title="出链"]) button[title="关闭面板"]');
+  await app.click(`${editor} button[aria-label="适应画布"]`);
   await app.mouseDrag(header('plan'), 71);
   await save();
   const moved = await waitFor(() => load().nodes.find((node) => node.id === 'plan' && node.x > 50),
-    { message: '拖动卡片没有保存到源文件' });
+    { message: '拖动卡片没有保存到源文件' }).catch(async (error) => {
+    const rendered = await app.call((selector) => {
+      const node = document.querySelector(selector);
+      return { x: node?.style.left, selected: node?.getAttribute('data-selected') };
+    }, card('plan'));
+    const diskX = load().nodes.find((node) => node.id === 'plan')?.x;
+    const saveError = await app.text(`${editor} [role="alert"]`);
+    throw new Error(`画布卡片状态 ${JSON.stringify({ rendered, diskX, saveError })}`, { cause: error });
+  });
   assert.equal(moved.y, fixture.nodes[1].y);
   assert.equal(moved.importedProperty, true);
   assert.deepEqual(load().extension, fixture.extension);
