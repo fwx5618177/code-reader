@@ -7,6 +7,7 @@
 import { app, ipcMain, net } from 'electron';
 import { mkdir, writeFile } from 'fs/promises';
 import { isAbsolute, join } from 'path';
+import { fetchMapResource } from './map-resources';
 
 /** 网页抓取结果 */
 export interface FetchedHtml {
@@ -218,6 +219,10 @@ async function downloadImages(urls: unknown, directory: unknown): Promise<ImageD
 }
 
 export function registerWebHandlers(): void {
+  ipcMain.handle('web:fetchMapResource', (event, url: unknown) => {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) throw new Error('地图请求来源无效');
+    return fetchMapResource(url);
+  });
   ipcMain.handle('web:fetchHtml', async (_event, url: unknown) => {
     try {
       return await fetchHtml(url);

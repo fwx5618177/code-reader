@@ -12,6 +12,7 @@ import { agentActivity } from '../agent/agentStore';
 import { knowledgeRepository, type UpdateKnowledgeItemInput } from './repository';
 import { ensureKnowledgeReady, removeKnowledgeItem } from './service';
 import { onKnowledgeChanged } from './changes';
+import { scheduleVaultDocumentIndex } from './vault-document-index';
 import { writeTagsToFrontMatter } from './front-matter-tags';
 import { isTagPathWithin } from '../../../shared/tag-path';
 
@@ -72,6 +73,7 @@ export function useKnowledgeBase(enabled: boolean): UseKnowledgeBaseReturn {
         folderRepository.getAll(),
       ]);
       setState({ items, tags, folders, loading: false, error: null });
+      scheduleVaultDocumentIndex(items);
     } catch (error) {
       console.error('[Knowledge] 加载失败:', error);
       setState((prev) => ({
@@ -88,6 +90,7 @@ export function useKnowledgeBase(enabled: boolean): UseKnowledgeBaseReturn {
       knowledgeRepository.getById(id),
       knowledgeRepository.listTags(),
     ]);
+    if (item) scheduleVaultDocumentIndex([item]);
     setState((prev) => {
       const exists = prev.items.some((i) => i.id === id);
       let items = prev.items;
@@ -103,9 +106,11 @@ export function useKnowledgeBase(enabled: boolean): UseKnowledgeBaseReturn {
     void reload();
     const offItem = agentActivity.onItemChanged((id) => void reloadItem(id));
     const offAll = onKnowledgeChanged(() => void reload());
+    const offAttachment = window.electron?.workspace?.onAttachmentIndexed?.((id) => void reloadItem(id));
     return () => {
       offItem();
       offAll();
+      offAttachment?.();
     };
   }, [enabled, reload, reloadItem]);
 

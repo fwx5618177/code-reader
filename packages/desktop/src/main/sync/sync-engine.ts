@@ -6,7 +6,8 @@
 // 引擎只依赖 LocalStore 接口：主进程用 SQLite 实现（sqlite-store.ts），测试用内存实现
 // ================================
 
-import type { SyncFolder, DeviceInfo } from './sync-folder';
+import type { DeviceInfo } from '@code-reader/vault-sync/protocol';
+import type { SyncFolder } from './sync-folder';
 import {
   conflictCopyId,
   conflictCopyTitle,
@@ -59,8 +60,11 @@ export interface SyncResult {
   exported: number;
   applied: number;
   conflicts: number;
+  merged?: number;
   /** 因附件尚未同步到本机而推迟的变更集数 */
   deferred: number;
+  /** 本机被同名文件或目录占用的路径。 */
+  blockedPaths?: string[];
   /** 本次被远端修改的条目（含新建的冲突副本），渲染进程据此刷新 */
   changedItemIds: string[];
   devices: DeviceInfo[];

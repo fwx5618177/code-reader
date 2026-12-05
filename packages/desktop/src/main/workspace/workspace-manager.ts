@@ -4,24 +4,28 @@
 // 负责打开当前知识库的数据库、切换、增删改，以及向其他模块提供当前知识库的数据路径
 // ================================
 
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { randomUUID } from 'crypto';
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from 'fs';
 import { rm } from 'fs/promises';
-import { dirname, join } from 'path';
+import { dirname, isAbsolute, join, relative, sep } from 'path';
+import { VaultFiles } from './vault-files';
+import { VaultIndex } from './vault-index';
 import { getSQLiteService } from '../database/sqlite';
 import { getSemanticSearchService } from '../database/semantic-search';
 import { getAgentExecutor } from '../agent/agent-executor';
 import {
   DEFAULT_WORKSPACE_ID,
+  addFolderWorkspace,
   addWorkspace,
   createDefaultRegistry,
   findWorkspace,
@@ -48,6 +52,7 @@ const nowIso = () => new Date().toISOString();
 class WorkspaceManager {
   private readonly registryPath: string;
   private registry: WorkspaceRegistry;
+  private fileVault: VaultIndex | null = null;
   /** 切换过程中（停止 Agent → 换库）拒绝新的切换与删除 */
   private switching = false;
 
@@ -74,6 +79,10 @@ class WorkspaceManager {
     return this.get(this.registry.currentId);
   }
 
+  getActiveVault(): VaultIndex | null {
+    return this.fileVault;
+  }
+
   // ================================
   // 增删改
   // ================================
@@ -81,6 +90,21 @@ class WorkspaceManager {
   create(input: WorkspaceInput): WorkspaceInfo {
     const { registry, entry } = addWorkspace(this.registry, input, randomUUID(), nowIso());
     this.save(registry);
+    return this.toInfo(entry);
+  }
+
+  createFromFolder(path: string): WorkspaceInfo {
+    const source = new VaultFiles(path).root;
+    const appData = realpathSync(this.userDataPath);
+    const within = (root: string, candidate: string) => {
+      const rel = relative(root, candidate);
+      return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+    };
+    if (within(source, appData) || within(appData, source)) {
+      throw new Error('请选择独立于应用数据目录的文件夹');
+    }
+    const { registry, entry } = addFolderWorkspace(this.registry, source, randomUUID(), nowIso());
+    if (registry !== this.registry) this.save(registry);
     return this.toInfo(entry);
   }
 
@@ -203,8 +227,20 @@ class WorkspaceManager {
   }
 
   private openDatabase(id: string): void {
+    this.fileVault?.stop();
+    this.fileVault = null;
     const { dbPath } = resolveWorkspacePaths(this.userDataPath, id);
-    getSQLiteService().open(dbPath);
+    const database = getSQLiteService();
+    database.open(dbPath);
+    const path = findWorkspace(this.registry, id).folderPath;
+    if (path) {
+      const vault = new VaultIndex(new VaultFiles(path), database);
+      vault.reconcile();
+      vault.start((changed) => {
+        for (const window of BrowserWindow.getAllWindows()) window.webContents.send('workspace:filesChanged', changed);
+      });
+      this.fileVault = vault;
+    }
     // 向量缓存以条目 ID 为键，换库后必须清空
     getSemanticSearchService().clearCache();
     this.save(markWorkspaceOpened(this.registry, id, nowIso()));

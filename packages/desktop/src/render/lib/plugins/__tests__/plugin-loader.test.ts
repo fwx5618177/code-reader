@@ -113,10 +113,12 @@ function createMockEditor(): EditorInstance & { text: string } {
       editor.text = content;
     }),
     getSelection: () => '',
+    getMarkdownSelection: () => '**选择**',
     replaceSelection: vi.fn(),
     insertText: vi.fn((text: string) => {
       editor.text += text;
     }),
+    insertMarkdown: vi.fn(),
     getCursorPosition: () => ({ line: 1, column: 1 }),
     setCursorPosition: vi.fn(),
     focus: vi.fn(),
@@ -173,6 +175,18 @@ describe('PluginLoader + Worker 插件', () => {
 
     await expect(loader.executeCommand('demo', 'insert')).rejects.toThrow('editor:write');
     expect(editor.insertText).not.toHaveBeenCalled();
+  });
+
+  it('将 Markdown 选区和结构化编辑往返于插件 Worker', async () => {
+    const { promise } = activate(async (worker) => {
+      await worker.register('insert', async () => {
+        const selection = await worker.call('editor.getMarkdownSelection');
+        return worker.call('editor.insertMarkdown', `# 模板\n\n${selection}`);
+      });
+    });
+    await promise;
+    await loader.executeCommand('demo', 'insert');
+    expect(editor.insertMarkdown).toHaveBeenCalledWith('# 模板\n\n**选择**');
   });
 
   it('没有活动编辑器时命令报错', async () => {

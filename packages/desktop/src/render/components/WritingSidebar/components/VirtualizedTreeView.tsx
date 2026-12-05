@@ -35,6 +35,7 @@ export interface NodeWithMeta {
   flatNode: FlatFileTreeNode;
   isFavorite?: boolean;
   isPinned?: boolean;
+  documentId?: string;
 }
 
 export interface VirtualizedTreeViewProps {
@@ -156,6 +157,7 @@ function TreeRow({
       isNodeSelected={isSelected(nodeId)}
       isFavorite={isFavorite}
       isPinned={isPinned}
+      documentId={nodeData.documentId}
       style={rowStyle}
       dragState={dragState}
       onToggleExpand={onToggleExpand}

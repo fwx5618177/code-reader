@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Code Reader 网页剪藏</title>
+  <link rel="stylesheet" href="popup.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+  <header>
+    <img src="icon-32.png" alt="" width="28" height="28">
+    <h1>网页剪藏</h1>
+    <button id="open-templates" class="secondary" type="button" aria-controls="template-panel" hidden>模板管理</button>
+    <button id="pair-settings" class="secondary" type="button" hidden>更换配对</button>
+  </header>
+  <main>
+    <form id="pairing-form" hidden>
+      <label for="pairing-code">配对码</label>
+      <p class="hint" id="pairing-help">在 Code Reader 的网页剪藏设置中生成配对码，再粘贴到这里。</p>
+      <input id="pairing-code" type="password" placeholder="codereader-clip-v1:…" spellcheck="false" autocomplete="off"
+        aria-describedby="pairing-help" maxlength="90" required>
+      <div class="actions">
+        <button id="unpair" class="quiet" type="button" hidden>解除配对</button>
+        <button id="cancel-pair" class="secondary" type="button" hidden>取消</button>
+        <button type="submit" class="primary">保存配对码</button>
+      </div>
+    </form>
+    <form id="capture-form" hidden>
+      <label for="clip-title">标题</label>
+      <input id="clip-title" autocomplete="off" maxlength="512" required>
+      <p id="source-url" class="source"></p>
+      <div id="template-choice" class="template-picker" hidden>
+        <label for="clip-template">模板</label>
+        <select id="clip-template" aria-describedby="template-hint destination-hint">
+          <option value="auto">自动匹配</option>
+        </select>
+        <p id="template-hint" class="hint" role="status" hidden></p>
+        <p id="destination-hint" class="hint" role="status" hidden></p>
+      </div>
+      <fieldset class="modes" aria-describedby="availability">
+        <legend>剪藏内容</legend>
+        <div class="options">
+          <label><input type="radio" name="mode" value="article"><span>正文</span></label>
+          <label><input type="radio" name="mode" value="selection"><span>选区</span></label>
+          <label><input type="radio" name="mode" value="link"><span>链接</span></label>
+        </div>
+      </fieldset>
+      <p class="hint" id="availability" hidden></p>
+      <section id="clip-ai" class="clip-ai" aria-labelledby="ai-heading" hidden>
+        <h2 id="ai-heading">AI 剪藏</h2>
+        <p id="ai-target" class="hint"></p>
+        <p class="ai-questions-label">提示词</p>
+        <ol id="ai-questions" class="ai-questions"></ol>
+        <label for="ai-context">将发送的内容</label>
+        <textarea id="ai-context" spellcheck="false" rows="4" maxlength="65536"></textarea>
+        <p id="ai-note" class="hint" hidden>默认输入已缩短为可发送的部分，可在这里修改。</p>
+        <p id="ai-status" class="hint" role="status" hidden></p>
+        <div class="actions ai-actions">
+          <button type="button" id="ai-skip" class="quiet">跳过 AI</button>
+          <button type="button" id="ai-refresh" class="secondary" hidden>刷新 AI 目标</button>
+          <button type="button" id="ai-generate" class="secondary">确认发送并生成</button>
+        </div>
+      </section>
+      <div id="preview">
+        <label for="markdown">Markdown</label>
+        <textarea id="markdown" spellcheck="false" rows="7"></textarea>
+      </div>
+      <p class="hint" id="link-hint" hidden>保存网页标题和原始链接。</p>
+      <div class="actions">
+        <button type="submit" id="save" class="primary">保存到收件箱</button>
+      </div>
+    </form>
+    <section id="template-panel" aria-labelledby="template-heading" hidden>
+      <h2 id="template-heading" tabindex="-1">模板管理</h2>
+      <div id="template-manager">
+        <div class="template-toolbar">
+          <button id="template-return" class="quiet" type="button">返回剪藏</button>
+          <button id="template-new" class="primary" type="button">新建模板</button>
+        </div>
+        <p id="template-empty" class="hint" hidden>还没有自定义模板。</p>
+        <div id="template-entries" hidden>
+          <label for="template-list">模板列表</label>
+          <select id="template-list" aria-describedby="template-order-help"></select>
+          <p id="template-order-help" class="hint">自动选择使用列表中首个匹配的模板。</p>
+          <div class="template-toolbar template-commands">
+            <button id="template-edit" class="secondary" type="button">编辑模板</button>
+            <button id="template-up" class="secondary" type="button" aria-label="上移模板">上移</button>
+            <button id="template-down" class="secondary" type="button" aria-label="下移模板">下移</button>
+            <button id="template-delete" class="secondary" type="button" aria-label="删除模板">删除</button>
+          </div>
+          <div id="template-delete-confirmation" class="template-delete-confirmation" hidden>
+            <p id="template-delete-message"></p>
+            <div class="template-toolbar template-commands">
+              <button id="template-cancel-delete" class="secondary" type="button">取消删除</button>
+              <button id="template-confirm-delete" class="danger" type="button">确认删除</button>
+            </div>
+          </div>
+        </div>
+        <details id="template-transfer" class="template-transfer">
+          <summary>导入 / 导出 JSON</summary>
+          <label for="template-json">模板 JSON</label>
+          <textarea id="template-json" rows="4" spellcheck="false" autocomplete="off" autocapitalize="none" aria-describedby="template-transfer-help"></textarea>
+          <p id="template-transfer-help" class="hint">导出后可复制 JSON。导入时追加新模板，已有模板仍按原顺序匹配。</p>
+          <div class="template-toolbar template-commands">
+            <button id="template-import" class="secondary" type="button">导入 JSON</button>
+            <button id="template-export" class="secondary" type="button">导出 JSON</button>
+          </div>
+        </details>
+      </div>
+      <form id="template-editor" class="template-editor" hidden>
+        <div>
+          <label for="template-name">模板名称</label>
+          <input id="template-name" required autocomplete="off">
+        </div>
+        <div>
+          <label for="template-mode">默认剪藏方式</label>
+          <select id="template-mode">
+            <option value="auto">自动</option>
+            <option value="article">正文</option>
+            <option value="selection">选区</option>
+            <option value="link">链接</option>
+          </select>
+        </div>
+        <div class="template-destination">
+          <label for="template-destination">保存目标</label>
+          <select id="template-destination" aria-describedby="template-destination-help">
+            <option value="">不指定</option>
+            <option value="new">新建笔记</option>
+            <option value="note">添加到已有笔记</option>
+            <option value="daily">添加到今日日记</option>
+          </select>
+          <p id="template-destination-help" class="hint">剪藏收件箱会显示建议，可在保存时调整。</p>
+          <div id="template-directory-field" hidden>
+            <label for="template-directory">目标目录</label>
+            <input id="template-directory" placeholder="留空为知识库根目录" autocomplete="off" autocapitalize="none" spellcheck="false">
+          </div>
+          <div id="template-note-path-field" hidden>
+            <label for="template-note-path">目标笔记路径</label>
+            <input id="template-note-path" placeholder="资料/摘录.md" autocomplete="off" autocapitalize="none" spellcheck="false">
+          </div>
+          <div id="template-placement-field" hidden>
+            <label for="template-placement">写入位置</label>
+            <select id="template-placement">
+              <option value="bottom">文末</option>
+              <option value="top">文首</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label for="template-rules">网站匹配规则</label>
+          <textarea id="template-rules" class="template-rules" rows="3" spellcheck="false" autocapitalize="none" aria-describedby="template-rules-help"></textarea>
+          <p id="template-rules-help" class="hint">每行一条，可用 HTTPS 地址、<code>example.com/path</code>、<code>*.example.com/path</code> 或 <code>schema:Article</code>。留空时可手动应用。</p>
+        </div>
+        <details class="template-variables">
+          <summary>变量与模板语法</summary>
+          <p class="hint">在标题或 Markdown 中使用双花括号变量。剪藏链接时，<code>{{content}}</code> 为空，可用 <code>{{url}}</code> 添加网址。</p>
+          <dl>
+            <dt><code>{{title}}</code></dt><dd>网页标题</dd>
+            <dt><code>{{url}}</code></dt><dd>网页地址</dd>
+            <dt><code>{{hostname}}</code></dt><dd>网站域名</dd>
+            <dt><code>{{author}}</code></dt><dd>文章作者</dd>
+            <dt><code>{{description}}</code></dt><dd>网页描述</dd>
+            <dt><code>{{publishedAt}}</code></dt><dd>网页发布时间</dd>
+            <dt><code>{{siteName}}</code></dt><dd>网站名称</dd>
+            <dt><code>{{date}}</code></dt><dd>剪藏日期</dd>
+            <dt><code>{{content}}</code></dt><dd>正文或选区的 Markdown</dd>
+            <dt><code>{{mode}}</code></dt><dd>剪藏方式</dd>
+          </dl>
+          <h3>筛选器</h3>
+          <p class="hint">用 <code>|</code> 按顺序处理变量。参数放在 <code>:</code> 后，文本参数用引号括起。</p>
+          <ul class="template-syntax-list">
+            <li><code>{{author|trim|upper}}</code> 去掉首尾空白并转成大写。</li>
+            <li><code>{{description|truncate:100}}</code> 将简介限制为 100 个字符。</li>
+            <li><code>{{title|replace:"原":"新"}}</code> 按字面替换文字。</li>
+            <li><code>{{author ?? "佚名"}}</code> 在作者为空时使用备用文本。</li>
+          </ul>
+          <p class="hint">还支持 <code>lower</code>、<code>capitalize</code>、<code>truncatewords</code>、<code>date</code>、<code>encode_uri</code>、<code>decode_uri</code>、<code>indent</code>、<code>safe_name</code> 和 <code>default</code>。</p>
+          <h3>条件</h3>
+          <pre class="template-example"><code>{% if author %}作者：{{author}}
+{% elseif siteName %}站点：{{siteName}}
+{% else %}作者：佚名
+{% endif %}</code></pre>
+          <p class="hint">可用 <code>not</code>、<code>and</code>、<code>or</code> 和括号组合条件。用 <code>==</code> 判断相等，用 <code>contains</code> 查找一段文字。条件块可以嵌套。</p>
+          <h3>网页选择器</h3>
+          <ul class="template-syntax-list">
+            <li><code>{{selector:.product-title}}</code> 读取元素的可见文本。</li>
+            <li><code>{{selector:a.source?href}}</code> 读取链接地址。在选择器后用 <code>?属性名</code> 取属性值。</li>
+            <li><code>{{selectorHtml:.summary}}</code> 把选中元素转换成清理过的 Markdown。</li>
+            <li><code>{{selector:.source|join:" / "}}</code> 用指定分隔符拼接多条结果。复杂选择器可以加引号，例如 <code>{{selector:".article a"?href}}</code>。</li>
+          </ul>
+          <h3>结构化数据与命名元数据</h3>
+          <ul class="template-syntax-list">
+            <li><code>{{meta:property:og:title ?? title}}</code> 读取网页的分享标题，缺失时使用普通标题。还可用 <code>meta:name:</code> 或 <code>meta:itemprop:</code>。</li>
+            <li><code>{{schema:@Product:offers.price}}</code> 从本页的 Schema.org JSON-LD 中读取产品价格。</li>
+            <li><code>{{schema:@Article:author[0].name}}</code> 读取第一位作者。用 <code>{{schema:author[*].name|join:", "}}</code> 合并多位作者的名字。</li>
+          </ul>
+          <pre class="template-example"><code>{% for writer in schema:@Article:author %}
+- {{writer.name}}
+{% endfor %}</code></pre>
+          <h3>赋值与循环</h3>
+          <pre class="template-example"><code>{% set label = selector:.author|trim %}
+{{label}}
+{% for link in selector:.source %}
+- {{link}}
+{% endfor %}</code></pre>
+          <p class="hint">变量在当前标题或 Markdown 模板中使用。循环按网页中的顺序处理匹配结果，没有结果时跳过。</p>
+          <h3>AI 提示词</h3>
+          <p class="hint"><code>{{prompt:"列出关键论点"}}</code> 将答案填入标题或 Markdown。<code>{{"总结选区"|prompt|trim}}</code> 可在收到答案后整理文本。剪藏前会显示发送内容供确认。</p>
+        </details>
+        <div>
+          <label for="template-title">标题模板</label>
+          <textarea id="template-title" class="template-title" rows="1" spellcheck="false" autocapitalize="none" placeholder="留空时使用网页标题"></textarea>
+        </div>
+        <div>
+          <label for="template-markdown">Markdown 模板</label>
+          <textarea id="template-markdown" rows="5" spellcheck="false"></textarea>
+        </div>
+        <details id="template-ai-settings" class="template-transfer">
+          <summary>AI 提示词设置</summary>
+          <label for="template-ai-context">AI 输入模板</label>
+          <textarea id="template-ai-context" rows="3" maxlength="16384" spellcheck="false" autocapitalize="none" placeholder="留空使用本次剪藏内容"></textarea>
+          <label class="template-ai-checkbox"><input id="template-implicit-prompts" type="checkbox"> 将单独的引号字符串用作 AI 提示词</label>
+        </details>
+        <div class="template-toolbar template-commands">
+          <button id="template-cancel" class="secondary" type="button">取消编辑</button>
+          <button id="template-save" class="primary" type="submit">保存模板</button>
+        </div>
+      </form>
+      <p id="template-status" class="hint" role="status" hidden></p>
+    </section>
+    <p id="status" role="status" aria-live="polite" data-kind="info">正在读取当前网页…</p>
+  </main>
+</body>
+</html>

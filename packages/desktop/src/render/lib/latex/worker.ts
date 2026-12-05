@@ -10,13 +10,14 @@ import { LatexRenderer } from './renderer';
 let renderer: LatexRenderer | null = null;
 
 self.onmessage = (event: MessageEvent<RenderWorkerRequest>) => {
-  const { id, options, preamble, sectionIndex, jobs } = event.data;
+  const { id, options, preamble, sectionIndex, bibliography, jobs } = event.data;
   let response: RenderWorkerResponse;
 
   try {
     renderer ??= new LatexRenderer(options);
     renderer.setPreamble(preamble);
     renderer.setSectionIndex(sectionIndex);
+    renderer.setBibliography(bibliography);
     response = {
       id,
       results: jobs.map((job) => ({

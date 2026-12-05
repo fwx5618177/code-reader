@@ -327,6 +327,8 @@ export class LatexRenderer {
   private prefix: string;
   /** 全文 section 索引（\tableofcontents 渲染依据） */
   private sectionIndex: TocEntry[] = [];
+  private bibliography?: import('./bibliography').BibliographyPreview;
+  private citationLabels = new Map<string, import('./bibliography').BibliographyEntry>();
   /** 当前宏展开嵌套层数 */
   private macroDepth = 0;
 
@@ -351,6 +353,34 @@ export class LatexRenderer {
    */
   setSectionIndex(entries: readonly TocEntry[]): void {
     this.sectionIndex = [...entries];
+  }
+
+  setBibliography(bibliography?: import('./bibliography').BibliographyPreview): void {
+    this.bibliography = bibliography;
+    this.citationLabels = new Map(bibliography?.entries.map((entry) => [entry.key, entry] as const));
+  }
+
+  renderBibliography(): string {
+    if (!this.bibliography?.entries.length) {
+      return `<div class="${this.prefix}-bibliography-placeholder">未读取到引用文献</div>`;
+    }
+    const entries = this.bibliography.entries.map(({ label, author, year, title, details }) =>
+      `<li id="${this.prefix}-bib-${label}">${[author, year, title, details].filter(Boolean)
+        .map((part) => this.escapeHtml(part)).join('。')}</li>`).join('');
+    return `<section class="${this.prefix}-bibliography"><h2>参考文献</h2><ol>${entries}</ol></section>`;
+  }
+
+  private renderCitation(node: CommandNode): string {
+    const keys = this.getTextContent(node.args[0] ?? []).split(',').map((key) => key.trim()).filter(Boolean);
+    if (!keys.length) return this.renderUnknownCommand(node);
+    const labels = keys.map((key) => {
+      const entry = this.citationLabels.get(key);
+      if (!entry) return this.escapeHtml(key);
+      const content = node.name === 'citeauthor' ? entry.author : node.name === 'citeyear' ? entry.year : entry.label;
+      return `<a href="#${this.prefix}-bib-${entry.label}">${this.escapeHtml(content || entry.label)}</a>`;
+    }).join(', ');
+    const enclosed = node.name === 'citeauthor' || node.name === 'citeyear' ? labels : `[${labels}]`;
+    return `<cite class="${this.prefix}-cite">${enclosed}</cite>`;
   }
 
   /**
@@ -802,11 +832,22 @@ export class LatexRenderer {
         return `<span class="${this.prefix}-graphics" title="${this.escapeHtml(file)}">[图片：${this.escapeHtml(file)}]</span>`;
       }
       case 'cite':
-        if (node.args.length >= 1) {
-          const key = this.getTextContent(node.args[0]);
-          return `<cite class="${this.prefix}-cite">[${this.escapeHtml(key)}]</cite>`;
-        }
-        return this.renderUnknownCommand(node);
+      case 'citep':
+      case 'citet':
+      case 'citeauthor':
+      case 'citeyear':
+      case 'citealt':
+      case 'citealp':
+      case 'textcite':
+      case 'parencite':
+      case 'autocite':
+      case 'footcite':
+      case 'fullcite':
+        return this.renderCitation(node);
+      case 'nocite':
+      case 'bibliographystyle':
+      case 'addbibresource':
+        return '';
       case 'ref':
       case 'eqref':
         if (node.args.length >= 1) {
@@ -852,7 +893,7 @@ export class LatexRenderer {
         return `<div class="${this.prefix}-appendix-marker"><strong>Appendix</strong></div>`;
       case 'bibliography':
       case 'printbibliography':
-        return `<div class="${this.prefix}-bibliography-placeholder"><em>[Bibliography]</em></div>`;
+        return this.renderBibliography();
       default:
         return this.renderUnknownCommand(node);
     }

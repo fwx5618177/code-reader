@@ -37,6 +37,73 @@ jobs:
       - name: 构建并运行 E2E
         run: pnpm --filter @code-reader/desktop e2e
 
+      - name: 验证文件夹知识库
+        run: pnpm --filter @code-reader/desktop exec node e2e/vault.mjs
+
+      - name: 验证知识库书签
+        run: pnpm --filter @code-reader/desktop exec node e2e/bookmarks.mjs
+
+      - name: 验证工作区布局
+        run: pnpm --filter @code-reader/desktop exec node e2e/workspace-layouts.mjs
+
+      - name: 验证链接预览
+        run: pnpm --filter @code-reader/desktop exec node e2e/page-preview.mjs
+
+      - name: 验证跨模式导航历史
+        run: pnpm --filter @code-reader/desktop exec node e2e/navigation-history.mjs
+
+      - name: 验证快速切换笔记
+        run: pnpm --filter @code-reader/desktop exec node e2e/quick-note-switcher.mjs
+
+      - name: 验证日历和日记设置
+        run: |
+          pnpm --filter @code-reader/desktop exec node e2e/daily-notes.mjs
+          pnpm --filter @code-reader/desktop exec node e2e/obsidian-daily-notes.mjs
+          pnpm --filter @code-reader/desktop exec node e2e/obsidian-daily-import.mjs
+
+      - name: 验证静态导出与自建站点发布
+        run: pnpm --filter @code-reader/desktop exec node e2e/website-publication.mjs
+
+      - name: 验证浏览器剪藏收件箱
+        run: pnpm --filter @code-reader/desktop exec node e2e/browser-clipper.mjs
+
+      - name: 从 Chrome 和 Firefox 剪藏到桌面
+        run: |
+          export GECKODRIVER_PATH="${GECKOWEBDRIVER:+${GECKOWEBDRIVER}/}geckodriver"
+          pnpm --filter @code-reader/web-clipper build
+          pnpm --filter @code-reader/desktop exec node e2e/browser-clipper.mjs --chrome
+          pnpm --filter @code-reader/desktop exec node e2e/browser-clipper.mjs --firefox
+
+      - name: 验证 Safari 原生剪藏和宿主打包
+        run: |
+          pnpm --filter @code-reader/web-clipper test:safari
+          bash packages/mobile/ios/tests/run-safari-clip-inbox.sh
+          pnpm --filter @code-reader/desktop exec node e2e/browser-clipper.mjs --safari
+          pnpm --filter @code-reader/web-clipper exec node scripts/package-safari.mjs
+
+      - name: 验证两套应用的文件夹同步
+        run: pnpm --filter @code-reader/desktop exec node e2e/vault-sync.mjs
+
+      - name: 验证端到端加密网络同步
+        run: |
+          pnpm --filter @code-reader/desktop exec node e2e/vault-relay.mjs
+          pnpm --filter @code-reader/desktop exec node e2e/vault-relay.mjs --hub
+          pnpm --filter @code-reader/desktop exec node e2e/vault-relay.mjs --shared
+
+      - name: 验证目录与附件选择性同步
+        run: |
+          pnpm --filter @code-reader/desktop exec node e2e/vault-sync-scope.mjs
+          pnpm --filter @code-reader/desktop exec node e2e/vault-sync-scope.mjs --folder
+
+      - name: 验证跨设备偏好档案与插件恢复
+        run: pnpm --filter @code-reader/desktop exec node e2e/personal-preferences.mjs
+
+      - name: 验证自动偏好同步与离线冲突处理
+        run: pnpm --filter @code-reader/desktop exec node e2e/automatic-preferences.mjs
+
+      - name: 验证桌面快捷键自定义和恢复
+        run: pnpm --filter @code-reader/desktop exec node e2e/keyboard-shortcuts.mjs
+
       - name: 上传失败截图
         if: failure()
         uses: actions/upload-artifact@v7

@@ -5,6 +5,7 @@
 // ================================
 
 import { databaseService, now } from '../../services/database';
+import type { DocumentWrite } from '../../../shared/document-write';
 import { generateDocumentId } from '../utils';
 import {
   Document,
@@ -44,6 +45,7 @@ class DocumentRepository {
   async getById(id: string): Promise<Document | null> {
     const row = await databaseService.get<DocumentRow>(
       `SELECT id, title, content, type, status, folder_id,
+              (SELECT relative_path FROM vault_documents WHERE item_id = knowledge_items.id) AS relative_file_path,
               is_favorite, is_pinned, is_deleted, created_at, updated_at
        FROM knowledge_items
        WHERE id = ? AND type = ? AND is_deleted = 0`,
@@ -76,25 +78,18 @@ class DocumentRepository {
         input.folderId || null,
         timestamp,
         timestamp,
-      ]
+      ], { itemId: id }
     );
 
-    return {
-      id,
-      title,
-      content,
-      createdAt: new Date(timestamp),
-      updatedAt: new Date(timestamp),
-      isFavorite: false,
-      isPinned: false,
-      folderId: input.folderId,
-    };
+    const stored = await this.getById(id);
+    if (!stored) throw new Error('新建文档不可用');
+    return stored;
   }
 
   /**
    * Update an existing document
    */
-  async update(id: string, input: UpdateDocumentInput): Promise<boolean> {
+  async update(id: string, input: UpdateDocumentInput, base?: Omit<DocumentWrite, 'itemId'>): Promise<boolean> {
     const updates: string[] = [];
     const params: unknown[] = [];
 
@@ -138,7 +133,8 @@ class DocumentRepository {
     // 已删除的文档不再接受写入（删除前排队的自动保存不会把它写回）
     const result = await databaseService.run(
       `UPDATE knowledge_items SET ${updates.join(', ')} WHERE id = ? AND type = ? AND is_deleted = 0`,
-      params
+      params,
+      { itemId: id, ...base }
     );
 
     return result.changes > 0;
@@ -150,7 +146,8 @@ class DocumentRepository {
   async delete(id: string): Promise<boolean> {
     const result = await databaseService.run(
       `UPDATE knowledge_items SET is_deleted = 1, deleted_at = ? WHERE id = ? AND type = ?`,
-      [now(), id, DOCUMENT_TYPE]
+      [now(), id, DOCUMENT_TYPE],
+      { itemId: id }
     );
 
     return result.changes > 0;

@@ -420,6 +420,10 @@ export class UndoableEditorModel implements IEditorModel {
     return this.model.getLastSavedContentHash();
   }
 
+  getLastSavedDocument(): { title: string; content: string } | null {
+    return this.model.getLastSavedDocument();
+  }
+
   markAsSaved(versionId: number, contentHash: string): void {
     this.model.markAsSaved(versionId, contentHash);
   }

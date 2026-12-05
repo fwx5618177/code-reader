@@ -3,7 +3,7 @@
 // ================================
 
 import { describe, expect, it } from 'vitest';
-import { imageSources, isExternalLink, sanitizeHtml, type SanitizeOptions } from '../sanitize-html';
+import { imageSources, isExternalLink, sanitizeHtml, type SanitizeOptions } from '@code-reader/reading-formats/sanitize-html';
 
 function body(html: string): HTMLElement {
   return new DOMParser().parseFromString(html, 'text/html').body;

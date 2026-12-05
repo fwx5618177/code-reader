@@ -18,9 +18,14 @@ import {
 } from '../../lib/core';
 import { registerFlush } from '../../services/flushRegistry';
 import type { RichEditorProps } from '../RichEditor';
+import type { CanvasBindings } from '../CanvasEditor/CanvasCardBody';
+import type { BaseBindings } from '../BaseEditor/BaseEditor';
+import { workspaceService } from '../../services/workspaceService';
 import styles from './SplitEditor.module.scss';
 
 const RichEditor = lazy(() => import('../RichEditor'));
+const CanvasEditor = lazy(() => import('../CanvasEditor/CanvasEditor'));
+const BaseEditor = lazy(() => import('../BaseEditor/BaseEditor'));
 
 /** 编辑写入模型前的微防抖：合并同一帧内的多次变更 */
 const COMMIT_DELAY_MS = 16;
@@ -33,17 +38,19 @@ export type PaneEditorProps = {
   focused: boolean;
   /** 保存执行器（与编辑会话共用，保存后同样更新文档列表、索引与版本） */
   executor: ISaveExecutor;
+  canvasBindings: CanvasBindings;
+  baseBindings: BaseBindings;
   /** 传给编辑器的其余属性；options 中的 title / onTitleChange 由本组件提供 */
   editorProps: Omit<
     RichEditorProps,
-    'initialContent' | 'onChange' | 'fileType' | 'fileName' | 'active' | 'externalUpdate'
+    'initialContent' | 'onChange' | 'fileType' | 'fileName' | 'documentId' | 'sourceFile' | 'active' | 'externalUpdate'
   >;
 };
 
 /** 加载结果；null 表示文档不存在 */
-type LoadedDocument = { title: string; content: string } | null;
+type LoadedDocument = { title: string; content: string; relativeFilePath?: string } | null;
 
-export const PaneEditor: React.FC<PaneEditorProps> = ({ docId, focused, executor, editorProps }) => {
+export const PaneEditor: React.FC<PaneEditorProps> = ({ docId, focused, executor, canvasBindings, baseBindings, editorProps }) => {
   // undefined 表示加载中
   const [loaded, setLoaded] = useState<LoadedDocument | undefined>(undefined);
 
@@ -55,9 +62,8 @@ export const PaneEditor: React.FC<PaneEditorProps> = ({ docId, focused, executor
       syncedRef.current = document;
       setLoaded(document);
     };
-    // 文档已有托管实例（另一栏或编辑会话正在编辑）时以内存中的内容为准
     const live = getEditorManager().get(docId);
-    if (live) {
+    if (live && !workspaceService.getSnapshot().some((workspace) => workspace.isCurrent && workspace.folderPath)) {
       show({ title: live.model.getTitle(), content: live.model.getContent() });
       return;
     }
@@ -65,7 +71,13 @@ export const PaneEditor: React.FC<PaneEditorProps> = ({ docId, focused, executor
     documentService
       .getDocument(docId)
       .then((document) => {
-        if (!cancelled) show(document ? { title: document.title, content: document.content } : null);
+        if (cancelled) return;
+        const live = getEditorManager().get(docId);
+        if (document && live) {
+          show({ ...document, title: live.model.getTitle(), content: live.model.getContent() });
+        } else {
+          show(document);
+        }
       })
       .catch((error) => {
         console.error('加载文档失败:', error);
@@ -175,7 +187,7 @@ export const PaneEditor: React.FC<PaneEditorProps> = ({ docId, focused, executor
         commit();
         const result = await getEditorManager().get(docId)?.saveEngine.flush();
         if (result && !result.success) throw new Error(`文档保存失败 - ${docId}: ${result.error}`);
-      }),
+      }, docId),
     [commit, docId]
   );
 
@@ -188,6 +200,13 @@ export const PaneEditor: React.FC<PaneEditorProps> = ({ docId, focused, executor
     [commit]
   );
 
+  const onWikiLinkClick = useCallback((target: string) => editorProps.onWikiLinkClick?.(target, docId), [editorProps.onWikiLinkClick, docId]);
+  const saveStructuredDocument = useCallback(async () => {
+    commit();
+    const result = await getEditorManager().get(docId)?.saveEngine.saveNow();
+    if (result && !result.success) throw new Error(result.error ?? '保存文档失败');
+  }, [commit, docId]);
+
   if (loaded === undefined) {
     return <div className={styles.paneStatus}>加载中...</div>;
   }
@@ -196,14 +215,30 @@ export const PaneEditor: React.FC<PaneEditorProps> = ({ docId, focused, executor
   }
 
   const title = session.isReady ? session.title : loaded.title;
+  const fileType = getFileTypeId(title);
+  if (fileType === 'canvas') {
+    return <Suspense fallback={<div className={styles.paneStatus}>加载画布...</div>}>
+      <CanvasEditor documentId={docId} source={external?.content ?? loaded.content} bindings={canvasBindings}
+        onChange={handleChange} onSave={saveStructuredDocument} />
+    </Suspense>;
+  }
+  if (fileType === 'base') {
+    return <Suspense fallback={<div className={styles.paneStatus}>加载属性视图...</div>}>
+      <BaseEditor documentId={docId} source={external?.content ?? loaded.content} bindings={baseBindings} revealView={editorProps.revealHeading}
+        onChange={handleChange} onSave={saveStructuredDocument} />
+    </Suspense>;
+  }
   return (
     <Suspense fallback={<div className={styles.paneStatus}>加载编辑器...</div>}>
       <RichEditor
         {...editorProps}
         initialContent={loaded.content}
         onChange={handleChange}
-        fileType={getFileTypeId(title)}
+        fileType={fileType}
         fileName={title}
+        documentId={docId}
+        sourceFile={Boolean(loaded.relativeFilePath)}
+        onWikiLinkClick={onWikiLinkClick}
         active={focused}
         externalUpdate={external}
         options={{ ...editorProps.options, title: loaded.title, onTitleChange: handleTitleChange }}

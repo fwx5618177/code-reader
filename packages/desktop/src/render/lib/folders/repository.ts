@@ -155,7 +155,9 @@ class FolderRepository {
       `INSERT INTO folders
        (id, name, type, parent_id, sort_order, is_deleted, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
-      [id, input.name, FOLDER_TYPE, input.parentId ?? null, order, timestamp, timestamp]
+      [id, input.name, FOLDER_TYPE, input.parentId ?? null, order, timestamp, timestamp],
+      { folderId: id, ...(input.expectedWorkspaceId ? { expectedWorkspaceId: input.expectedWorkspaceId } : {}),
+        ...(input.expectedWorkspaceId && input.parentId ? { expectedFolderId: input.parentId } : {}) }
     );
 
     return {
@@ -166,6 +168,31 @@ class FolderRepository {
       updatedAt: new Date(timestamp),
       order,
     };
+  }
+
+  /** 自动建立路径时，同一父目录中的并发写入共用一个文件夹。 */
+  async getOrCreateChild(name: string, parentId: string | null, scope: string): Promise<string> {
+    const find = () => databaseService.get<{ id: string }>(
+      `SELECT id FROM folders WHERE name = ? AND parent_id IS ? AND type = ? AND is_deleted = 0
+        ORDER BY created_at, id LIMIT 1`, [name, parentId, FOLDER_TYPE]
+    );
+    const existing = await find();
+    if (existing) return existing.id;
+
+    const id = generateUUID();
+    const timestamp = now();
+    const result = await databaseService.run(
+      `INSERT INTO folders (id, name, type, parent_id, sort_order, is_deleted, created_at, updated_at)
+       SELECT ?, ?, ?, ?, COALESCE(MAX(sort_order), -1) + 1, 0, ?, ?
+       FROM folders WHERE parent_id IS ? AND type = ? AND is_deleted = 0
+       HAVING COUNT(CASE WHEN name = ? THEN 1 END) = 0`,
+      [id, name, FOLDER_TYPE, parentId, timestamp, timestamp, parentId, FOLDER_TYPE, name],
+      { folderId: id, expectedWorkspaceId: scope, ...(parentId ? { expectedFolderId: parentId } : {}) }
+    );
+    if (result.changes === 1) return id;
+    const concurrent = await find();
+    if (!concurrent) throw new Error('日记目录已变更，请重试。');
+    return concurrent.id;
   }
 
   /**
@@ -203,7 +230,8 @@ class FolderRepository {
 
     const result = await databaseService.run(
       `UPDATE folders SET ${updates.join(', ')} WHERE id = ? AND is_deleted = 0`,
-      params
+      params,
+      input.name !== undefined || input.parentId !== undefined ? { folderId: id } : undefined
     );
 
     return result.changes > 0;
@@ -235,7 +263,7 @@ class FolderRepository {
               WHERE id = ?`,
         params: [timestamp, timestamp, id],
       },
-    ]);
+    ], { folderId: id });
 
     return deleted.changes > 0;
   }
@@ -260,7 +288,7 @@ class FolderRepository {
               WHERE id IN (${placeholders})`,
         params: [timestamp, timestamp, ...allFolderIds],
       },
-    ]);
+    ], { folderId: id });
 
     return true;
   }

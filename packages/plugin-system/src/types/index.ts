@@ -141,6 +141,8 @@ export interface PluginManifest {
   builtin?: boolean;
   /** 激活事件（何时激活插件） */
   activationEvents?: string[];
+  /** 插件需要向宿主申请的权限 ID。 */
+  permissions?: string[];
   /** 扩展点贡献 */
   contributes?: PluginContributes;
   /** 插件入口 */
@@ -283,6 +285,8 @@ export interface ConfigurationProperty {
   enum?: unknown[];
   /** 枚举描述 */
   enumDescriptions?: string[];
+  /** 可跨设备同步的偏好项，默认为本机保存 */
+  sync?: boolean;
   /** 最小值 */
   minimum?: number;
   /** 最大值 */
@@ -313,6 +317,16 @@ export interface FileTypeContribution {
   supportsMath?: boolean;
   /** 默认模板内容 */
   template?: string;
+  /** 宿主负责解析和绘制的 UTF-8 附件阅读方式，缺省为 text。 */
+  reader?: 'text' | 'markdown' | 'json';
+}
+
+/** Base 视图仅声明宿主布局及对应的文件属性。 */
+export interface BaseLayoutContribution {
+  id: string;
+  name: string;
+  layout: 'table' | 'cards' | 'list' | 'kanban' | 'map';
+  roles?: Partial<Record<'title' | 'image' | 'groupBy' | 'coordinates' | 'markerIcon' | 'markerColor' | 'markerSize', string>>;
 }
 
 /** 插件贡献 */
@@ -335,6 +349,8 @@ export interface PluginContributes {
   configuration?: ConfigurationContribution;
   /** 文件类型贡献 */
   fileTypes?: FileTypeContribution[];
+  /** Base 布局贡献 */
+  baseLayouts?: BaseLayoutContribution[];
 }
 
 // ================================

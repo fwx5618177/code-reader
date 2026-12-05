@@ -22,12 +22,14 @@ export { serializeMarkdown, serializePlainText } from './serializer';
 export {
   renderContentToHtml,
   renderWikiEmbed,
+  type InlineBaseResolver,
   wikiLinkClickTarget,
   linkAnchorId,
   MAX_EMBED_DEPTH,
   EMBED_MEDIA_PATH_ATTR,
   EMBED_MEDIA_MIME_ATTR,
   createMediaElement,
+  setMediaFileAttributes,
   type RenderedDocument,
   type RenderedHeading,
   type EmbedHost,
@@ -35,7 +37,7 @@ export {
   type EmbedSource,
   type MediaEmbedSource,
 } from './html';
-export { MEDIA_SRC_ATTR, mediaKindOfPath, isDirectMediaUrl, localMediaTarget, type MediaKind } from './media';
+export { MEDIA_SRC_ATTR, mediaKindOfPath, isDirectMediaUrl, localMediaPath, localMediaTarget, type MediaKind } from './media';
 export {
   extractWikiLinks,
   extractHeadings,
@@ -45,6 +47,7 @@ export {
   topLevelBlockAtLine,
   type SourceLocation,
   type RevealRequest,
+  type NavigationScroll,
   markdownToPlainText,
   stripMarkup,
   type WikiLinkReference,

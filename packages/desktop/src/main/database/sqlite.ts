@@ -34,7 +34,7 @@ export interface RunResult {
 // Schema Definitions
 // ================================
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 11;
 
 /** 字符串常量列表 → SQL 的 IN 列表（取值均为代码内常量，不含引号） */
 const sqlList = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ');
@@ -207,6 +207,28 @@ CREATE TABLE IF NOT EXISTS sync_file_hashes (
 CREATE INDEX IF NOT EXISTS idx_sync_file_hashes_hash ON sync_file_hashes(hash);
 `;
 
+const VAULT_SYNC_TABLES_SQL = `
+CREATE TABLE IF NOT EXISTS vault_sync_events (
+  id TEXT PRIMARY KEY,
+  path TEXT NOT NULL,
+  hash TEXT,
+  clock INTEGER NOT NULL,
+  device_id TEXT NOT NULL,
+  parents TEXT,
+  head INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_vault_sync_heads ON vault_sync_events(path) WHERE head = 1;
+CREATE INDEX IF NOT EXISTS idx_vault_sync_content ON vault_sync_events(path, hash);
+CREATE INDEX IF NOT EXISTS idx_vault_sync_history ON vault_sync_events(clock DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_vault_sync_path_history ON vault_sync_events(path, clock DESC, id DESC);
+CREATE TABLE IF NOT EXISTS vault_sync_files (
+  path TEXT PRIMARY KEY,
+  hash TEXT,
+  parents TEXT NOT NULL,
+  pending TEXT
+);
+`;
+
 /**
  * 自动归类提议：归类任务只写入待审阅的提议，用户逐条接受后才修改知识库。
  * - kind = 'item'：条目移入 folder_id（已有文件夹）或新建名为 folder_name 的顶层文件夹（folder_id 为空时），
@@ -248,6 +270,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_categorization_proposals_pending_item
   ON categorization_proposals(item_id) WHERE status = 'pending' AND kind = 'item';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_categorization_proposals_pending_merge
   ON categorization_proposals(source_tag_id) WHERE status = 'pending' AND kind = 'tag-merge';
+`;
+
+const VAULT_DOCUMENTS_SQL = `
+CREATE TABLE IF NOT EXISTS vault_documents (
+  item_id TEXT PRIMARY KEY REFERENCES knowledge_items(id) ON DELETE CASCADE,
+  relative_path TEXT NOT NULL UNIQUE,
+  revision TEXT NOT NULL,
+  identity TEXT NOT NULL
+);
 `;
 
 export const CREATE_TABLES_SQL = `
@@ -389,6 +420,9 @@ ${CATEGORIZATION_PROPOSALS_TABLE_SQL}
 
 -- Multi-device sync state
 ${SYNC_TABLES_SQL}
+${VAULT_SYNC_TABLES_SQL}
+
+${VAULT_DOCUMENTS_SQL}
 
 -- App Settings table
 CREATE TABLE IF NOT EXISTS app_settings (
@@ -624,6 +658,21 @@ export const MIGRATIONS: Migration[] = [
     up: (db) => {
       db.exec(SYNC_TABLES_SQL);
     },
+  },
+  {
+    version: 9,
+    description: '记录外部文件夹正文与知识条目的对应关系',
+    up: (db) => { db.exec(VAULT_DOCUMENTS_SQL); },
+  },
+  {
+    version: 10,
+    description: '保存原目录同步版本、并发分支与未完成的落盘操作',
+    up: (db) => { db.exec(VAULT_SYNC_TABLES_SQL); },
+  },
+  {
+    version: 11,
+    description: '保存原目录同步版本的父版本，用于查找 Markdown 合并基线',
+    up: (db) => { addColumnIfMissing(db, 'vault_sync_events', 'parents', 'TEXT'); },
   },
 ];
 

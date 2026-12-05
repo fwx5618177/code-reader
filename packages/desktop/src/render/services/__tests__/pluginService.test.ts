@@ -25,8 +25,9 @@ const state = vi.hoisted(() => ({
 vi.mock('../settingsService', () => ({
   settingsService: {
     get: vi.fn(async () => state.settings),
-    update: vi.fn(async (updates: Partial<typeof state.settings>) => {
-      state.settings = { ...state.settings, ...updates };
+    reload: vi.fn(async () => state.settings),
+    update: vi.fn(async (updates: Partial<typeof state.settings> | ((current: typeof state.settings) => Partial<typeof state.settings>)) => {
+      state.settings = { ...state.settings, ...(typeof updates === 'function' ? updates(state.settings) : updates) };
       return state.settings;
     }),
   },
@@ -82,6 +83,8 @@ const ipc = {
   readEntry: vi.fn(async () => 'export function activate() {}'),
   openDirectory: vi.fn(async () => undefined),
   uninstall: vi.fn(async () => undefined),
+  marketInstall: vi.fn(),
+  marketList: vi.fn(),
 };
 
 async function loadService() {
@@ -107,6 +110,31 @@ describe('pluginService', () => {
     vi.clearAllMocks();
   });
 
+  it('还原插件仅启用摘要相同的安装，目标设备重新确认权限且保留其他插件', async () => {
+    const revision = '1'.repeat(64);
+    state.packages = [
+      { ...pluginPackage(['editor:read'], 'demo'), revision },
+      { ...pluginPackage([], 'local-only'), revision: '2'.repeat(64) },
+    ];
+    state.settings.plugins = enabled('local-only');
+    const service = await loadService();
+    await service.init();
+    const inaccessible = await service.restorePreferences([{ id: 'demo', source: 'user', version: '1.0.0', enabled: true, revision: '3'.repeat(64) }]);
+    expect(inaccessible[0]?.error).toMatch(/不一致/u);
+    expect(service.getSnapshot().permissionRequest).toBeNull();
+    const request = service.restorePreferences([{ id: 'demo', source: 'user', version: '1.0.0', enabled: true, revision }]);
+    expect(await waitForPermissionRequest(service)).toMatchObject({ pluginId: 'demo', permissions: ['editor:read'] });
+    service.resolvePermissionRequest(false);
+    expect((await request)[0]?.error).toMatch(/授权/u);
+    expect(service.getSnapshot().plugins.find(({ id }) => id === 'demo')?.enabled).toBe(false);
+    const accepted = service.restorePreferences([{ id: 'demo', source: 'user', version: '1.0.0', enabled: true, revision }]);
+    await waitForPermissionRequest(service);
+    service.resolvePermissionRequest(true);
+    expect(await accepted).toEqual([{ id: 'demo' }]);
+    expect(state.settings.plugins.demo?.grantedPermissions).toEqual(['editor:read']);
+    expect(state.settings.plugins['local-only']?.enabled).toBe(true);
+  });
+
   it('首次启用请求授权，允许后持久化授权并激活，命令可执行', async () => {
     const service = await loadService();
     await service.init();
@@ -124,6 +152,26 @@ describe('pluginService', () => {
     expect(service.getSnapshot().permissionRequest).toBeNull();
     expect(service.getCommands().map((command) => command.title)).toEqual(['问好']);
     await expect(service.executeCommand('demo', 'hello')).resolves.toBe('demo:hello');
+  });
+
+  it('从已配置的插件市场按版本与摘要恢复插件', async () => {
+    const registry = 'https://example.test/market/registry.json';
+    const revision = 'a'.repeat(64);
+    const archiveSha256 = 'b'.repeat(64);
+    state.packages = [];
+    const service = await loadService();
+    await service.init();
+    ipc.marketList.mockResolvedValueOnce({
+      plugins: [{ id: 'demo', version: '1.0.0', sha256: archiveSha256, registry }],
+    });
+    ipc.marketInstall.mockImplementationOnce(async () => {
+      state.packages = [{ ...pluginPackage([], 'demo'), revision, archiveSha256 }];
+    });
+    expect(await service.restorePreferences([{ id: 'demo', source: 'user', version: '1.0.0', revision, archiveSha256, enabled: false }]))
+      .toEqual([{ id: 'demo' }]);
+    expect(ipc.marketList.mock.calls).toEqual([[]]);
+    expect(ipc.marketInstall).toHaveBeenCalledWith(registry, 'demo', { version: '1.0.0', sha256: archiveSha256, restoreRevision: revision });
+    expect(service.getSnapshot().plugins[0]?.enabled).toBe(false);
   });
 
   it('拒绝授权时保持禁用且不加载', async () => {
@@ -147,7 +195,48 @@ describe('pluginService', () => {
 
     expect(service.getSnapshot().permissionRequest).toBeNull();
     expect(service.getSnapshot().plugins[0].status).toBe('active');
-    expect(ipc.readEntry).toHaveBeenCalledWith('demo', 'main.js');
+    expect(ipc.readEntry).toHaveBeenCalledWith('demo', 'main.js', 'user', undefined);
+  });
+
+  it('精选插件首次启用时使用独立的授权和存储，同名用户插件的数据仍可恢复', async () => {
+    state.settings.plugins = { demo: { enabled: true, grantedPermissions: ['editor:read', 'storage'] } };
+    state.packages[0].source = 'catalog';
+    localStorage.setItem('plugin-storage:demo', JSON.stringify({ note: '用户插件的内容' }));
+    const service = await loadService();
+    await service.init();
+    expect(service.getSnapshot().plugins[0]).toMatchObject({ enabled: false, grantedPermissions: [] });
+    expect(ipc.readEntry).not.toHaveBeenCalled();
+
+    const enabling = service.setEnabled('demo', true);
+    expect(await waitForPermissionRequest(service)).toMatchObject({ permissions: ['editor:read', 'storage'] });
+    service.resolvePermissionRequest(true);
+    await enabling;
+    const storage = state.contexts.get('demo')!.storage;
+    expect(storage.get('note')).toBeUndefined();
+    storage.set('note', '精选插件的内容');
+
+    ipc.uninstall.mockImplementationOnce(async () => { state.packages = []; });
+    await service.uninstall('demo', 'catalog');
+    expect(state.settings.plugins).toEqual({ demo: { enabled: true, grantedPermissions: ['editor:read', 'storage'] } });
+    expect(localStorage.getItem('plugin-storage:demo')).toContain('用户插件的内容');
+    expect(storage.get('note')).toBeUndefined();
+  });
+
+  it('市场条目变化时保留运行中的旧插件及其授权', async () => {
+    state.settings.plugins = { demo: { enabled: true, grantedPermissions: ['editor:read', 'storage'] } };
+    const service = await loadService();
+    await service.init();
+    ipc.marketInstall.mockRejectedValueOnce(new Error('市场条目已更新'));
+
+    const selection = { version: '1.2.0', sha256: 'a'.repeat(64) };
+    const registry = 'https://example.test/registry.json';
+    await expect(service.installFromMarket(registry, 'demo', selection)).rejects.toThrow('市场条目已更新');
+
+    expect(ipc.marketInstall).toHaveBeenCalledWith(registry, 'demo', selection);
+    expect(state.settings.plugins.demo).toEqual({ enabled: true, grantedPermissions: ['editor:read', 'storage'] });
+    expect(service.getSnapshot().plugins[0]).toMatchObject({ enabled: true, status: 'active', manifest: { version: '1.0.0' } });
+    expect(state.activated).toEqual(['demo']);
+    await expect(service.executeCommand('demo', 'hello')).resolves.toBe('demo:hello');
   });
 
   it('插件更新后新增的权限在启动时重新请求授权', async () => {
@@ -195,9 +284,9 @@ describe('pluginService', () => {
     await service.init();
 
     state.packages = [];
-    await service.uninstall('demo');
+    await service.uninstall('demo', 'user');
 
-    expect(ipc.uninstall).toHaveBeenCalledWith('demo');
+    expect(ipc.uninstall).toHaveBeenCalledWith('demo', 'user');
     expect(state.settings.plugins).toEqual({});
     expect(localStorage.getItem('plugin-storage:demo')).toBeNull();
     expect(service.getCommands()).toEqual([]);
@@ -411,6 +500,37 @@ describe('pluginService 生命周期编排', () => {
     await service.setConfiguration('demo', 'size', undefined);
     expect(state.settings.plugins.demo).toEqual({ enabled: true, grantedPermissions: [] });
     expect(state.configChanges).toEqual(['demo:size=5', 'demo:size=1']);
+  });
+
+  it('插件偏好只应用本机声明的配置，支持恢复默认并保留授权和设备私有值', async () => {
+    const revision = 'a'.repeat(64);
+    state.packages = [{ ...pluginPackage(['editor:read'], 'demo', {
+      contributes: { configuration: { title: 'Demo', properties: {
+        size: { type: 'number', default: 1, maximum: 9, sync: true },
+        secret: { type: 'string', default: '' },
+        'show.details': { type: 'boolean', default: true, sync: true },
+      } } },
+    }), revision }];
+    state.settings.plugins.demo = { enabled: true, grantedPermissions: ['editor:read'], configuration: { size: 5, secret: 'device-only' } };
+    const service = await loadService();
+    await service.init();
+    const size = `plugin:user:demo:${revision}:size`;
+    const flag = `plugin:user:demo:${revision}:show.details`;
+    expect(service.configurationProfile()).toEqual({ [size]: 5, [flag]: null });
+    await service.applyConfigurationProfile({
+      [size]: null, [flag]: false, [`plugin:user:demo:${revision}:secret`]: 'remote-secret',
+      [`plugin:user:demo:${'b'.repeat(64)}:size`]: 9,
+    });
+    expect(state.settings.plugins.demo).toEqual({ enabled: true, grantedPermissions: ['editor:read'],
+      configuration: { secret: 'device-only', 'show.details': false } });
+    expect(state.configChanges).toEqual(['demo:size=1', 'demo:show.details=false']);
+    expect(await service.applyConfigurationProfile({ [size]: 100 })).toEqual({ applied: 0, skipped: 1 });
+    const baseline = service.configurationProfile();
+    state.settings.plugins.demo!.configuration!['show.details'] = true;
+    await expect(service.applyConfigurationProfile({ [size]: 4, [flag]: false }, baseline)).rejects.toThrow('刚刚发生变更');
+    expect(state.settings.plugins.demo!.configuration).toEqual({ secret: 'device-only', 'show.details': true });
+    await service.refreshConfigurationProfile();
+    expect(service.configurationProfile()).toEqual({ [size]: null, [flag]: null });
   });
 
   it('界面贡献只来自已启用的插件；重复的快捷键只有先到者生效', async () => {

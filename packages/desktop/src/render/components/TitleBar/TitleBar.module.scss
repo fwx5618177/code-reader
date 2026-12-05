@@ -76,6 +76,11 @@
   -webkit-app-region: no-drag;
 }
 
+.navigation {
+  display: flex;
+  flex-shrink: 0;
+}
+
 .navButton {
   @include button-reset;
   @include flex-center;

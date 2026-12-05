@@ -8,7 +8,7 @@
 // ================================
 
 import type { GraphData } from '../../lib/links';
-import { ForceLayout } from '../../lib/links/force-layout';
+import { ForceLayout } from '@code-reader/vault-views/force-layout';
 import { matchesQuery, normalizeQuery } from './graph-data';
 import { COLOR_ROLES, NODE_COLOR_ROLE } from './graph-style';
 

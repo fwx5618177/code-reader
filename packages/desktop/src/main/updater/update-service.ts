@@ -1,8 +1,8 @@
 // ================================
 // 应用更新流程（与 Electron 无关，便于测试）
 // 启动后延迟检查一次，之后定期检查；菜单“帮助 → 检查更新…”手动检查。
-// - 能原地安装（Developer ID 签名的 macOS 应用、Windows、Linux）：询问 → 后台下载 → 提示重启安装，选“稍后”则退出时安装
-// - 不能原地安装（未签名 / ad-hoc 签名的 macOS 应用）：提示新版本并打开 Release 下载页
+// - 能原地安装：询问 → 后台下载 → 提示重启安装，选“稍后”则退出时安装
+// - 其他发行包：独立查询 GitHub Release，并引导到对应版本下载页
 // 自动检查只在发现新版本时打扰用户，同一版本选过“稍后”后本次运行不再提示；手动检查总是给出结果
 // ================================
 
@@ -30,6 +30,7 @@ export interface UpdateServiceDeps {
   updater: Updater;
   currentVersion: string;
   canInstallInPlace: () => Promise<boolean>;
+  checkForRelease: () => Promise<UpdateCheck>;
   /** 显示对话框，返回所点按钮的序号 */
   showMessage: (message: UpdateMessage) => Promise<number>;
   openExternal: (url: string) => Promise<void>;
@@ -96,7 +97,7 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
       message: `发现新版本 ${version}`,
       detail:
         `当前版本 ${currentVersion}。\n` +
-        '这个安装包没有 Apple 开发者签名，无法在应用内自动安装。请从下载页下载新版安装包替换当前应用，知识库数据保存在本机，不受影响。',
+        '请从官方下载页下载适用于当前系统和安装方式的新版本。',
       buttons: ['前往下载', '稍后'],
     });
     if (choice === 0) await openDownloadPage(version);
@@ -151,38 +152,33 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
     }
 
     phase = 'checking';
-    let result: UpdateCheck | null;
     try {
-      result = await updater.checkForUpdates();
+      const native = await deps.canInstallInPlace() ? await updater.checkForUpdates() : null;
+      const result = native ?? await deps.checkForRelease();
+      if (!result.isUpdateAvailable) {
+        if (manual) {
+          await showMessage({
+            type: 'info',
+            message: native ? '已是最新版本' : '没有适用于当前安装包的新版本',
+            detail: `当前版本 ${currentVersion}。`,
+          });
+        }
+        return;
+      }
+
+      const { version } = result.updateInfo;
+      if (!manual && postponed.has(version)) return;
+      log.info(`[Updater] 发现新版本 ${version}（当前 ${currentVersion}），${native ? '可在应用内安装' : '引导到下载页'}`);
+      if (native) await offerInstall(version);
+      else await offerDownloadPage(version);
     } catch (error) {
       log.warn('[Updater] 检查更新失败:', error);
       if (manual) {
         await showMessage({ type: 'error', message: '检查更新失败', detail: describeError(error) });
       }
-      return;
     } finally {
-      phase = 'idle';
+      if (phase === 'checking') phase = 'idle';
     }
-
-    if (!result?.isUpdateAvailable) {
-      if (manual) {
-        await showMessage({
-          type: 'info',
-          message: '已是最新版本',
-          detail: `当前版本 ${currentVersion}。`,
-        });
-      }
-      return;
-    }
-
-    const { version } = result.updateInfo;
-    if (!manual && postponed.has(version)) return;
-    const inPlace = await deps.canInstallInPlace();
-    log.info(
-      `[Updater] 发现新版本 ${version}（当前 ${currentVersion}），${inPlace ? '可在应用内安装' : '引导到下载页'}`
-    );
-    if (inPlace) await offerInstall(version);
-    else await offerDownloadPage(version);
   }
 
   function stop(): void {

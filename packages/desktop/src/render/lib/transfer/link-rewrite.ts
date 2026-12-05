@@ -36,12 +36,11 @@ function cleanAlias(text: string): string {
   return text.replace(/[[\]|\n]+/g, ' ').trim();
 }
 
-function decodePath(raw: string): string {
-  const withoutFragment = raw.split('#')[0];
+function decodeLinkComponent(raw: string): string {
   try {
-    return decodeURIComponent(withoutFragment);
+    return decodeURIComponent(raw);
   } catch {
-    return withoutFragment;
+    return raw;
   }
 }
 
@@ -58,12 +57,16 @@ function rewriteSegment(text: string, resolvers: LinkResolvers): string {
   return wikiRewritten.replace(MD_LINK, (match, bang: string, label: string, angled?: string, plain?: string) => {
     const raw = (angled ?? plain ?? '').trim();
     if (!raw || EXTERNAL.test(raw)) return match;
-    const target = resolvers.path(decodePath(raw));
+    const hash = raw.indexOf('#');
+    const target = resolvers.path(decodeLinkComponent(hash < 0 ? raw : raw.slice(0, hash)));
     if (!target) return match;
+    const fragment = hash < 0 ? '' : decodeLinkComponent(raw.slice(hash + 1));
+    if (/[[\]|\r\n]/.test(fragment)) return match;
+    const heading = fragment ? `#${fragment}` : '';
     const display = wikiDisplay(target);
     const alias = cleanAlias(label);
-    if (bang) return `![[${target.title}${alias ? `|${alias}` : ''}]]`;
-    return `[[${display}${alias && alias !== display ? `|${alias}` : ''}]]`;
+    if (bang) return `![[${target.title}${heading}${alias ? `|${alias}` : ''}]]`;
+    return `[[${display}${heading}${alias && alias !== display ? `|${alias}` : ''}]]`;
   });
 }
 

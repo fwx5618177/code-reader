@@ -4,6 +4,21 @@
 // ================================
 
 import type { KnowledgeItemType } from './knowledge';
+import type { MarketPackageSelection } from '../../main/plugins/market';
+import type { BrowserClipReceipt, BrowserClipSummary, BrowserClipperStatus } from '../../shared/browser-clipper';
+import type { PluginMarketMetadata } from '../../shared/plugin-market';
+import type { SyncHubBookmarks, SyncHubCommand, SyncHubResult } from '@code-reader/vault-sync/hub';
+import type { BookmarkBinding, BookmarkRemote } from '@code-reader/vault-sync/bookmark-sync';
+import type { VaultSyncScope } from '@code-reader/vault-sync/scope';
+import type { HistoryPage, HistoryPreview, HistoryQuery, HistoryTicket } from '@code-reader/vault-sync/history';
+import type { AutomaticPreferenceBinding, AutomaticPreferenceSecret } from '@code-reader/vault-sync/preference-auto';
+import type {
+  SiteAccessPassword, SiteAccessStatus, SiteHostCredentials, SiteHostTarget, SiteHostingAccount, SiteHostingAccountChange,
+  SiteHostingAccountReceipt, SiteHostingAccountSites, SitePublicationRevision, SitePublisher, SitePublisherGrant,
+  SiteRouteMode, WebsiteNoteSource,
+} from '../../shared/site-host-target';
+
+export type { MarketPackageSelection };
 
 // ================================
 // Database Types
@@ -245,6 +260,7 @@ interface ItemStatusChangedEvent {
 }
 
 export interface ProcessItemOptions {
+  expectedWorkspaceId?: string;
   transcribe?: boolean;
   summarize?: boolean;
   extractTags?: boolean;
@@ -433,7 +449,9 @@ export interface SpellcheckDictionaryFiles {
 export interface PluginPackage {
   /** 插件 ID（即目录名） */
   id: string;
-  source: 'builtin' | 'user';
+  source: 'builtin' | 'user' | 'catalog';
+  revision?: string;
+  archiveSha256?: string;
   manifest: unknown;
   /** manifest.json 读取或解析失败的原因 */
   error: string | null;
@@ -457,20 +475,20 @@ export interface PluginTrustSettings {
 }
 
 /** 插件市场中的插件 */
-export interface MarketPlugin {
+export interface MarketPlugin extends PluginMarketMetadata {
   id: string;
   name: string;
   version: string;
   description?: string;
   author?: string;
   permissions: string[];
-  download: string;
+  download?: string;
   sha256: string;
   size?: number;
   registry: string;
   registryName: string;
   installedVersion: string | null;
-  installedSource: 'builtin' | 'user' | null;
+  installedSource: 'builtin' | 'user' | 'catalog' | null;
   updateAvailable: boolean;
 }
 
@@ -527,6 +545,7 @@ export interface WorkspaceInfo {
   /** 当前打开的知识库 */
   isCurrent: boolean;
   rootPath: string;
+  folderPath?: string;
   dbPath: string;
   attachmentsPath: string;
   backupsPath: string;
@@ -645,6 +664,13 @@ export interface ImportSource {
   kind: ImportSourceKind;
   name: string;
   files: ImportFileEntry[];
+  obsidianDailyNotes?: string;
+  obsidianDailyNotesError?: string;
+  obsidianBookmarks?: string;
+  obsidianBookmarksError?: string;
+  obsidianFolders?: string[];
+  obsidianProfiles?: string[];
+  obsidianProfile?: string;
 }
 
 /** 复制或写入到附件目录后的文件 */
@@ -668,17 +694,24 @@ export interface SyncRunResult {
   exported: number;
   applied: number;
   conflicts: number;
+  merged?: number;
   /** 附件尚未同步到本机而推迟的变更集数 */
   deferred: number;
+  blockedPaths?: string[];
   changedItemIds: string[];
   devices: SyncDevice[];
 }
 
 export interface SyncStatus {
+  sourceFolder?: string;
+  networkAvailable?: boolean;
+  networkEndpoint?: string | null;
+  needsNetworkCredentials?: boolean;
   folder: string | null;
   folderId: string | null;
   enabled: boolean;
   intervalMinutes: number;
+  scope: VaultSyncScope;
   encrypted: boolean;
   lastSyncAt: string | null;
   lastResult: Omit<SyncRunResult, 'devices' | 'changedItemIds'> | null;
@@ -703,6 +736,15 @@ export interface SyncFolderInspection {
 // ================================
 
 interface ElectronAPI {
+  browserClipper: {
+    status(): Promise<BrowserClipperStatus>;
+    setEnabled(enabled: boolean): Promise<BrowserClipperStatus>;
+    resetPairing(): Promise<BrowserClipperStatus>;
+    list(): Promise<BrowserClipSummary[]>;
+    read(id: string): Promise<BrowserClipReceipt | null>;
+    remove(id: string, receipt: string): Promise<void>;
+    onChanged(callback: () => void): () => void;
+  };
   ipcRenderer: {
     invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
     on: (channel: string, callback: (...args: unknown[]) => void) => () => void;
@@ -816,8 +858,10 @@ interface ElectronAPI {
   transfer: {
     /** 选择导入来源；取消时为 null */
     pickImportSource: (kind: ImportSourceKind) => Promise<ImportSource | null>;
+    selectObsidianImportProfile: (id: string, profile?: string) => Promise<Pick<ImportSource, 'obsidianDailyNotes' | 'obsidianDailyNotesError' |
+      'obsidianBookmarks' | 'obsidianBookmarksError' | 'obsidianProfile'>>;
     /** 把来源中的文件复制到附件目录 */
-    copyAttachment: (sourceId: string, path: string) => Promise<SavedAttachment>;
+    copyAttachment: (sourceId: string, path: string, expectedWorkspaceId?: string) => Promise<SavedAttachment>;
     /** 把 base64 内容写入附件目录 */
     writeAttachment: (fileName: string, base64: string) => Promise<SavedAttachment>;
     /** 结束导入（清理解压的临时文件） */
@@ -828,6 +872,31 @@ interface ElectronAPI {
     /** 复制当前知识库附件目录中的文件到导出文件夹 */
     copyExportFile: (exportId: string, path: string, source: string) => Promise<void>;
     finishExport: (exportId: string) => Promise<void>;
+    /** 检查发布范围中的原附件，按输入顺序返回对应版本 */
+    inspectWebsiteAttachments: (workspaceId: string, assets: { itemId: string; path: string }[]) => Promise<string[]>;
+    /** 选择目标目录并开始暂存网站；取消时为 null */
+    beginWebsiteExport: (workspaceId: string) => Promise<{ id: string } | null>;
+    writeWebsiteFile: (jobId: string, path: string, text: string) => Promise<void>;
+    copyWebsiteAttachment: (jobId: string, path: string, itemId: string, expectedRevision: string) => Promise<void>;
+    /** 提交后返回新站点目录；结束未提交的任务时为 null */
+    finishWebsiteExport: (jobId: string, commit: boolean) => Promise<string | null>;
+    /** 开始托管发布的私有暂存，锁定预览中选定的原目录笔记版本 */
+    beginHostedWebsite: (workspaceId: string, target: SiteHostTarget, notes: WebsiteNoteSource[], initialPassword?: SiteAccessPassword,
+      expectedRevisionId?: string | null, routeMode?: SiteRouteMode) => Promise<{ id: string }>;
+    /** 原子发布暂存的网站并返回公开地址，或结束未提交的任务 */
+    finishHostedWebsite: (jobId: string, commit: boolean) => Promise<string | null>;
+    unpublishHostedWebsite: (target: SiteHostTarget) => Promise<void>;
+    getHostedWebsiteAccess: (target: SiteHostTarget) => Promise<SiteAccessStatus>;
+    addHostedWebsitePassword: (target: SiteHostTarget, credential: SiteAccessPassword) => Promise<SiteAccessStatus>;
+    removeHostedWebsitePassword: (target: SiteHostTarget, passwordId: string) => Promise<SiteAccessStatus>;
+    makeHostedWebsitePublic: (target: SiteHostTarget) => Promise<SiteAccessStatus>;
+    getHostedWebsitePublishers: (target: SiteHostTarget) => Promise<SitePublisher[]>;
+    addHostedWebsitePublisher: (target: SiteHostTarget, name: string) => Promise<SitePublisherGrant>;
+    removeHostedWebsitePublisher: (target: SiteHostTarget, id: string) => Promise<SitePublisher[]>;
+    getHostedWebsiteRevision: (target: SiteHostTarget) => Promise<SitePublicationRevision | null>;
+    getHostedWebsiteAccountSites: (credentials: SiteHostCredentials) => Promise<SiteHostingAccountSites>;
+    getHostedWebsiteAccounts: (credentials: SiteHostCredentials) => Promise<SiteHostingAccount[]>;
+    changeHostedWebsiteAccount: (credentials: SiteHostCredentials, input: SiteHostingAccountChange) => Promise<SiteHostingAccountReceipt>;
   };
 
   sync: {
@@ -836,10 +905,22 @@ interface ElectronAPI {
     chooseFolder: () => Promise<SyncFolderInspection | null>;
     /** 连接（加入已有或新建；新建时提供口令即启用加密）并立即同步一次 */
     connect: (input: { folder: string; passphrase?: string }) => Promise<SyncRunResult>;
+    connectNetwork: (input: { endpoint: string; token: string; passphrase: string }) => Promise<SyncRunResult>;
+    requestHub: <Command extends SyncHubCommand>(endpoint: string, command: Command) => Promise<SyncHubResult<Command>>;
+    preferenceCredentials: {
+      (action: 'load', binding: AutomaticPreferenceBinding): Promise<AutomaticPreferenceSecret | null>;
+      (action: 'save', binding: AutomaticPreferenceBinding, secret: AutomaticPreferenceSecret): Promise<void>;
+      (action: 'clear'): Promise<void>;
+    };
     providePassphrase: (passphrase: string) => Promise<void>;
     disconnect: () => Promise<void>;
-    update: (input: { enabled?: boolean; intervalMinutes?: number; deviceName?: string }) => Promise<void>;
+    update: (input: { enabled?: boolean; intervalMinutes?: number; deviceName?: string; scope?: VaultSyncScope }) => Promise<void>;
     runNow: () => Promise<SyncRunResult>;
+    listHistory: (query: HistoryQuery) => Promise<HistoryPage>;
+    previewHistory: (id: string) => Promise<HistoryPreview>;
+    restoreHistory: (ticket: HistoryTicket) => Promise<boolean>;
+    readPrivateBookmarks: (scope: string) => Promise<BookmarkRemote>;
+    savePrivateBookmarks: (scope: string, binding: BookmarkBinding, revision: string | null, payload: string) => Promise<SyncHubBookmarks | null>;
     onApplied: (callback: (itemIds: string[]) => void) => () => void;
   };
 
@@ -886,6 +967,7 @@ interface ElectronAPI {
    *  下载正文图片到目录（只接受 image/*，过大的图片拒绝），结果按输入顺序返回 */
   web: {
     fetchHtml: (url: string) => Promise<FetchedHtml>;
+    fetchMapResource: (url: string) => Promise<{ data: ArrayBuffer; url: string; cacheControl?: string; expires?: string }>;
     downloadImages: (urls: string[], directory: string) => Promise<ImageDownloadResult[]>;
   };
 
@@ -903,17 +985,18 @@ interface ElectronAPI {
   /** 插件：列出内置与用户插件（同 ID 时用户插件优先）、读取入口代码、打开用户插件目录、卸载用户插件 */
   plugins: {
     list: () => Promise<PluginPackageList>;
-    readEntry: (id: string, main: string) => Promise<string>;
+    readEntry: (id: string, main: string, source: PluginPackage['source'], revision?: string) => Promise<string>;
     openDirectory: () => Promise<void>;
-    uninstall: (id: string) => Promise<void>;
+    uninstall: (id: string, source: PluginPackage['source']) => Promise<void>;
     getTrust: () => Promise<PluginTrustSettings>;
     setPolicy: (policy: PluginTrustSettings['policy']) => Promise<PluginTrustSettings>;
     addTrustedKey: (name: string, publicKey: string) => Promise<PluginTrustSettings>;
     removeTrustedKey: (keyId: string) => Promise<PluginTrustSettings>;
-    /** 读取全部已添加市场的索引（单个市场失败计入 errors） */
-    marketList: () => Promise<MarketListing>;
-    /** 从市场安装或更新到用户插件目录 */
-    marketInstall: (registry: string, id: string) => Promise<{ id: string; version: string; signature: PluginSignatureCheck }>;
+    /** 读取精选目录与已添加市场，也可单独读取本机精选目录 */
+    marketList: (scope?: 'catalog') => Promise<MarketListing>;
+    /** 安装或更新用户在市场中查看的插件版本和文件 */
+    marketInstall: (registry: string, id: string, selection: MarketPackageSelection) =>
+      Promise<{ id: string; version: string; signature: PluginSignatureCheck | null }>;
     /** 添加市场（会先读取一次以确认有效），返回全部市场地址 */
     marketAddRegistry: (url: string) => Promise<string[]>;
     marketRemoveRegistry: (url: string) => Promise<string[]>;
@@ -925,11 +1008,17 @@ interface ElectronAPI {
     listLanguages: () => Promise<OcrLanguageInfo[]>;
     importLanguage: () => Promise<OcrLanguageInfo[]>;
     removeLanguage: (code: string) => Promise<void>;
-    readResults: (itemId: string) => Promise<OcrStoredResults>;
-    writePageResult: (itemId: string, page: number, data: string) => Promise<void>;
-    writeIndexedText: (itemId: string, text: string) => Promise<void>;
-    writeScanResult: (itemId: string, data: string) => Promise<void>;
+    readResults: (itemId: string, contentHash?: string) => Promise<OcrStoredResults>;
+    writePageResult: (itemId: string, page: number, data: string, contentHash?: string) => Promise<void>;
+    writeIndexedText: (itemId: string, text: string, contentHash?: string) => Promise<void>;
+    writeScanResult: (itemId: string, data: string, contentHash?: string) => Promise<void>;
     removeResults: (itemId: string) => Promise<void>;
+  };
+
+  paper: {
+    readBibliography: (documentId: string, sources: readonly string[]) => Promise<import('../../shared/paper').BibliographySource[]>;
+    chooseBibliography: () => Promise<import('../../shared/paper').BibliographySource[] | null>;
+    exportPdf: (input: import('../../shared/paper').PaperPdfRequest) => Promise<string | null>;
   };
 
   /** 帮助菜单：订阅“使用指南”“从这里开始”菜单项，返回取消订阅函数 */
@@ -954,9 +1043,19 @@ interface ElectronAPI {
     list: () => Promise<WorkspaceInfo[]>;
     getCurrent: () => Promise<WorkspaceInfo>;
     create: (input: WorkspaceInput) => Promise<WorkspaceInfo>;
+    openFolder: () => Promise<WorkspaceInfo | null>;
+    listObsidianProfiles: (id: string) => Promise<string[]>;
+    readObsidianDailyNotes: (id: string, profile?: string) => Promise<string | null>;
+    readObsidianBookmarks: (id: string, profile?: string) => Promise<string | null>;
+    readObsidianDesktopSettings: (id: string, profile?: string) => Promise<{
+      appearance?: string; hotkeys?: string; workspace?: string; workspaces?: string; issues: string[];
+    } | null>;
     update: (id: string, input: WorkspaceInput) => Promise<WorkspaceInfo>;
     remove: (id: string) => Promise<{ deleted: boolean }>;
     switchTo: (id: string) => Promise<void>;
+    onFilesChanged: (callback: (itemIds: string[]) => void) => () => void;
+    indexAttachment: (id: string, revision: string, text: string, replacePdfText?: boolean) => Promise<boolean>;
+    onAttachmentIndexed: (callback: (id: string) => void) => () => void;
   };
 
   /** 落盘：主进程切换知识库、关闭窗口、退出前调用 handler，其完成后自动回 ack；返回取消订阅函数 */

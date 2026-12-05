@@ -20,6 +20,8 @@ export interface WikiLinkReference {
   alias: string | null;
   /** 链接所在段落的纯文本（用于反向链接上下文） */
   context: string;
+  /** 画布文件卡片的目标直接按库内路径寻址。 */
+  canvasFile?: boolean;
 }
 
 /** Markdown 中的一个标题 */
@@ -145,6 +147,12 @@ export interface RevealRequest {
   heading: string;
   occurrence?: number;
   location?: SourceLocation;
+  navigationScroll?: NavigationScroll;
+}
+
+export interface NavigationScroll {
+  view: 'source' | 'preview' | 'reading';
+  top: number;
 }
 
 /**

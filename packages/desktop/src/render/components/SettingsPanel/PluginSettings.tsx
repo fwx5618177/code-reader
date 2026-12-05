@@ -1,10 +1,10 @@
 // ================================
 // 插件设置：已安装（名称、版本、签名、描述、权限、命令、状态；启用/禁用（首次启用时弹出授权对话框）、
-// 重新加载、卸载用户插件、打开插件目录）、市场（PluginMarket）、签名与信任（PluginTrust）
+// 重新加载、卸载、打开插件目录）、市场（PluginMarket）、签名与信任（PluginTrust）
 // 状态来自 pluginService
 // ================================
 
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useState, useSyncExternalStore } from 'react';
 import { AlertCircle, FolderOpen, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { parseActivationEvent } from '@code-reader/plugin-system/lifecycle';
 import { ConfirmDialog } from '../InputDialog';
@@ -24,6 +24,12 @@ const STATUS_TEXT: Record<PluginStatus, string> = {
   loading: '加载中…',
   active: '运行中',
   error: '出错',
+};
+
+const SOURCE_TEXT: Record<PluginEntry['source'], string> = {
+  builtin: '内置',
+  catalog: '精选目录',
+  user: '用户',
 };
 
 const LANGUAGE_NAMES: Record<string, string> = { markdown: 'Markdown', latex: 'LaTeX', plain: '纯文本' };
@@ -138,6 +144,7 @@ const PluginConfigurationForm: React.FC<{
           <label htmlFor={id} className={pluginStyles.configLabel}>
             <code>{key}</code>
             {property.description && <span>{property.description}</span>}
+            {property.sync && <span>可随账号同步</span>}
           </label>
           <div className={styles.settingInputWrapper}>
             {property.type === 'boolean' ? (
@@ -187,17 +194,23 @@ const TABS: Array<{ id: PluginTab; label: string }> = [
 const PluginCard: React.FC<{
   entry: PluginEntry;
   keybindings: readonly ResolvedKeybinding[];
+  focusCard?: (element: HTMLElement | null) => void;
   onToggle: (enabled: boolean) => void;
   onReload: () => void;
   onUninstall: () => void;
   onConfigure: (key: string, value: ConfigurationValue | undefined) => void;
-}> = ({ entry, keybindings, onToggle, onReload, onUninstall, onConfigure }) => {
+}> = ({ entry, keybindings, focusCard, onToggle, onReload, onUninstall, onConfigure }) => {
   const { manifest } = entry;
   const granted = new Set(entry.grantedPermissions);
   const commandTitle = (id: string) => manifest?.contributes.commands.find((command) => command.id === id)?.title ?? id;
 
   return (
-    <div className={`${styles.settingItem} ${pluginStyles.card}`}>
+    <article
+      aria-label={manifest?.name ?? entry.id}
+      tabIndex={focusCard ? -1 : undefined}
+      ref={focusCard}
+      className={`${styles.settingItem} ${pluginStyles.card}`}
+    >
       <div className={pluginStyles.header}>
         <div className={styles.settingInfo}>
           <span className={styles.settingLabel}>
@@ -206,7 +219,7 @@ const PluginCard: React.FC<{
           </span>
           <span className={pluginStyles.meta}>
             <span className={pluginStyles.badge}>
-              {entry.source === 'builtin' ? '内置' : '用户'}
+              {SOURCE_TEXT[entry.source]}
             </span>
             {entry.source === 'user' && entry.signature && (
               <span
@@ -292,7 +305,7 @@ const PluginCard: React.FC<{
         </div>
       )}
 
-      {manifest && (manifest.contributes.menus['editor/context'].length > 0 || manifest.contributes.toolbar.length > 0 || manifest.contributes.views.length > 0 || manifest.contributes.themes.length > 0 || manifest.contributes.languages.length > 0) && (
+      {manifest && (manifest.contributes.menus['editor/context'].length > 0 || manifest.contributes.toolbar.length > 0 || manifest.contributes.views.length > 0 || manifest.contributes.themes.length > 0 || manifest.contributes.languages.length > 0 || (manifest.contributes.fileTypes?.length ?? 0) > 0) && (
         <div className={pluginStyles.group}>
           <span className={pluginStyles.groupLabel}>入口</span>
           <ul className={pluginStyles.chips}>
@@ -319,6 +332,11 @@ const PluginCard: React.FC<{
             {manifest.contributes.languages.map((language) => (
               <li key={`language-${language.id}`} className={pluginStyles.chip} title={`代码块语言，按 ${language.grammar} 高亮`}>
                 代码块语言：{language.name}
+              </li>
+            ))}
+            {manifest.contributes.fileTypes?.map((reader) => (
+              <li key={`reader-${reader.id}`} className={pluginStyles.chip} title={reader.extensions.join('、')}>
+                附件阅读：{reader.name}（{reader.extensions.join('、')}）
               </li>
             ))}
           </ul>
@@ -379,14 +397,14 @@ const PluginCard: React.FC<{
           <RefreshCw size={14} />
           <span>重新加载</span>
         </button>
-        {entry.source === 'user' && (
+        {entry.source !== 'builtin' && (
           <button className={`${styles.actionButton} ${styles.deleteBtn}`} onClick={onUninstall}>
             <Trash2 size={14} />
             <span>卸载</span>
           </button>
         )}
       </div>
-    </div>
+    </article>
   );
 };
 
@@ -395,6 +413,26 @@ export const PluginSettings: React.FC = () => {
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingUninstall, setPendingUninstall] = useState<PluginEntry | null>(null);
   const [tab, setTab] = useState<PluginTab>('installed');
+  const [marketSearch, setMarketSearch] = useState('');
+  const [focusedPlugin, setFocusedPlugin] = useState<string | null>(null);
+
+  const focusInstalledCard = useCallback((element: HTMLElement | null) => {
+    element?.scrollIntoView?.({ block: 'nearest' });
+    element?.focus({ preventScroll: true });
+  }, []);
+
+  const openInstalled = (id: string) => {
+    setFocusedPlugin(id);
+    setActionError(null);
+    setTab('installed');
+  };
+
+  const uninstallMessage = pendingUninstall
+    ? `确定卸载「${pendingUninstall.manifest?.name ?? pendingUninstall.id}」吗？` +
+      (pendingUninstall.source === 'catalog'
+        ? '已安装的插件及其保存的数据将被删除。之后可从插件市场重新安装。'
+        : '插件目录与它保存的数据将被删除。')
+    : '';
 
   const run = (action: () => Promise<unknown>) => {
     setActionError(null);
@@ -410,14 +448,18 @@ export const PluginSettings: React.FC = () => {
             type="button"
             role="tab"
             aria-selected={tab === item.id}
-            onClick={() => setTab(item.id)}
+            onClick={() => {
+              setFocusedPlugin(null);
+              setTab(item.id);
+            }}
           >
             {item.label}
           </button>
         ))}
       </div>
 
-      {tab === 'market' && <PluginMarket />}
+      {tab === 'market' && <PluginMarket search={marketSearch}
+        onSearchChange={setMarketSearch} onOpenInstalled={openInstalled} />}
       {tab === 'trust' && <PluginTrust />}
 
       {tab === 'installed' && (
@@ -444,7 +486,7 @@ export const PluginSettings: React.FC = () => {
           <p className={styles.sectionDescription}>
             每个插件是插件目录下的一个子目录（目录名即插件 ID），包含 manifest.json 与入口文件
             main.js。 插件在隔离的后台线程中运行，无法访问网络与本机文件，只能使用你授予的权限。
-            启用后可在命令面板（⌘⇧P / Ctrl+Shift+P）中执行插件命令。
+            启用后可在命令面板中执行插件命令。
           </p>
           {snapshot.pluginsDir && <p className={styles.workspacePath}>{snapshot.pluginsDir}</p>}
           {actionError && (
@@ -464,6 +506,7 @@ export const PluginSettings: React.FC = () => {
                   key={entry.id}
                   entry={entry}
                   keybindings={snapshot.contributions.keybindings}
+                  focusCard={focusedPlugin === entry.id ? focusInstalledCard : undefined}
                   onToggle={(enabled) => run(() => pluginService.setEnabled(entry.id, enabled))}
                   onReload={() => run(() => pluginService.reload(entry.id))}
                   onUninstall={() => setPendingUninstall(entry)}
@@ -478,16 +521,12 @@ export const PluginSettings: React.FC = () => {
       <ConfirmDialog
         isOpen={pendingUninstall !== null}
         title="卸载插件"
-        message={
-          pendingUninstall
-            ? `确定卸载「${pendingUninstall.manifest?.name ?? pendingUninstall.id}」吗？插件目录与它保存的数据将被删除。`
-            : ''
-        }
+        message={uninstallMessage}
         isDanger={true}
         onConfirm={() => {
           const target = pendingUninstall;
           setPendingUninstall(null);
-          if (target) run(() => pluginService.uninstall(target.id));
+          if (target) run(() => pluginService.uninstall(target.id, target.source));
         }}
         onCancel={() => setPendingUninstall(null)}
       />

@@ -5,6 +5,12 @@
 //   pnpm plugin-tools sign <插件目录> --key <私钥.pem>
 //   pnpm plugin-tools verify <插件目录> [--public-key <公钥>]
 //   pnpm plugin-tools registry <输出目录> <插件目录...> [--base-url <下载地址前缀>] [--name <市场名称>]
+//   pnpm plugin-tools community-submit <插件目录> --source <HTTPS> --license <SPDX> --catalog <目录>
+//   pnpm plugin-tools community-check --catalog <目录>
+//   pnpm plugin-tools community-review <id> <version> --catalog <目录>
+//   pnpm plugin-tools community-approve <id> <version> --sha256 <审核指纹> --catalog <目录>
+//   pnpm plugin-tools community-withdraw <id> --catalog <目录>
+//   pnpm plugin-tools community-build <新输出目录> --catalog <目录>
 // 签名格式与验签逻辑与应用共用 src/shared/plugin-signing.ts
 // ================================
 
@@ -144,6 +150,64 @@ async function registryCommand(out: string | undefined, dirs: string[], options:
   console.log(`已生成 ${join(outDir, 'registry.json')}，共 ${plugins.length} 个插件`);
 }
 
+const communityUsage = {
+  'community-submit': { count: 1, options: ['source', 'license'] },
+  'community-check': { count: 0, options: [] },
+  'community-review': { count: 2, options: [] },
+  'community-approve': { count: 2, options: ['sha256'] },
+  'community-withdraw': { count: 1, options: [] },
+  'community-build': { count: 1, options: [] },
+} as const;
+
+async function communityCommand(command: keyof typeof communityUsage, args: string[], options: Record<string, string>): Promise<void> {
+  const usage = communityUsage[command];
+  const allowed = new Set<string>(['catalog', ...usage.options]);
+  if (args.length !== usage.count || !args.every(Boolean) || Object.keys(options).some((key) => !allowed.has(key) || !options[key]) ||
+      usage.options.some((key) => !options[key])) throw new Error(`参数不完整或无效，请参考 scripts/plugin-tools.ts 中的 ${command} 用法`);
+  if (!options.catalog) throw new Error('请用 --catalog 指定独立的投稿与审核目录');
+  const catalog = resolve(options.catalog);
+  const tools = await import('./community-plugins');
+  switch (command) {
+    case 'community-submit': {
+      const { id, version, path } = await tools.communitySubmit(args[0], catalog, options.source, options.license);
+      console.log(`已暂存待审核投稿 ${id}@${version}：${path}`);
+      break;
+    }
+    case 'community-check': {
+      const { submissions, approved } = await tools.communityCheck(catalog);
+      console.log(`已验证 ${submissions} 份投稿，其中 ${approved} 个插件已批准发布`);
+      break;
+    }
+    case 'community-review': {
+      const review = await tools.communityReview(catalog, args[0], args[1]);
+      console.log(`审核 ${args[0]}@${args[1]}`);
+      console.log(`作者 keyId：${review.keyId}`);
+      console.log(`作者公钥 SHA-256：${review.keySha256}`);
+      if (review.currentVersion) console.log(`当前批准版本：${review.currentVersion}（作者 keyId ${review.ownerKeyId}）`);
+      console.log(`当前批准权限：${review.currentPermissions.join('、') || '无'}`);
+      console.log(`投稿权限：${review.permissions.join('、') || '无'}`);
+      console.log(`新增权限：${review.addedPermissions.join('、') || '无'}`);
+      console.log(`来源：${review.source}`);
+      console.log(`许可证：${review.license}`);
+      console.log(`sha256: ${review.sha256}`);
+      break;
+    }
+    case 'community-approve':
+      await tools.communityApprove(catalog, args[0], args[1], options.sha256);
+      console.log(`已批准 ${args[0]}@${args[1]}`);
+      break;
+    case 'community-withdraw':
+      await tools.communityWithdraw(catalog, args[0]);
+      console.log(`已撤下 ${args[0]}`);
+      break;
+    case 'community-build': {
+      const count = await tools.communityBuild(catalog, args[0]);
+      console.log(`已构建社区插件目录，共 ${count} 个已批准插件`);
+      break;
+    }
+  }
+}
+
 const [command, ...rest] = process.argv.slice(2);
 const { positional, options } = parseArgs(rest);
 switch (command) {
@@ -159,7 +223,19 @@ switch (command) {
   case 'registry':
     await registryCommand(positional[0], positional.slice(1), options);
     break;
+  case 'community-submit':
+  case 'community-check':
+  case 'community-review':
+  case 'community-approve':
+  case 'community-withdraw':
+  case 'community-build':
+    try {
+      await communityCommand(command, positional, options);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+    break;
   default:
-    console.log('用法：plugin-tools <keygen|sign|verify|registry> …（见 scripts/plugin-tools.ts 开头说明）');
+    console.log('用法：plugin-tools <keygen|sign|verify|registry|community-submit|community-check|community-review|community-approve|community-withdraw|community-build> …');
     process.exit(command ? 1 : 0);
 }

@@ -1,0 +1,172 @@
+name: Mobile release
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: '签名平台'
+        type: choice
+        options: [both, ios, android]
+        default: both
+      version:
+        description: '面向用户的版本号，例如 1.2.3'
+        required: true
+        type: string
+      build_number:
+        description: '递增的商店构建号'
+        required: true
+        type: string
+      upload:
+        description: '同时上传至 App Store Connect / Google Play 内测草稿'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release
+  cancel-in-progress: false
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+  CODE_READER_MOBILE_VERSION: ${{ inputs.version }}
+  CODE_READER_MOBILE_BUILD: ${{ inputs.build_number }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检查发行版本
+        shell: bash
+        run: |
+          [[ "$CODE_READER_MOBILE_VERSION" =~ ^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$ ]]
+          [[ "$CODE_READER_MOBILE_BUILD" =~ ^[1-9][0-9]{0,8}$ ]]
+
+  android:
+    if: inputs.platform != 'ios'
+    needs: version
+    runs-on: ubuntu-latest
+    environment: mobile-release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: 构建移动资源
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:libs
+          pnpm --filter @code-reader/mobile sync:android
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: 签名 Android App Bundle
+        working-directory: packages/mobile/android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 }}
+          CODE_READER_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
+          CODE_READER_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          CODE_READER_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          : "${KEYSTORE_B64:?缺少 Android 上传密钥库}" "${CODE_READER_ANDROID_KEYSTORE_PASSWORD:?缺少密钥库密码}"
+          : "${CODE_READER_ANDROID_KEY_ALIAS:?缺少上传密钥名称}" "${CODE_READER_ANDROID_KEY_PASSWORD:?缺少上传密钥密码}"
+          umask 077
+          export CODE_READER_ANDROID_KEYSTORE="$RUNNER_TEMP/codereader-upload.jks"
+          trap 'rm -f "$CODE_READER_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$CODE_READER_ANDROID_KEYSTORE"
+          ./gradlew --no-daemon :app:bundleRelease
+      - name: 保留签名产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: Code-Reader-Android-${{ inputs.version }}-${{ inputs.build_number }}
+          path: packages/mobile/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+      - name: 上传 Google Play 内测草稿
+        if: inputs.upload
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: node packages/mobile/scripts/publish-play.mjs packages/mobile/android/app/build/outputs/bundle/release/app-release.aab "$CODE_READER_MOBILE_VERSION"
+
+  ios:
+    if: inputs.platform != 'android'
+    needs: version
+    runs-on: macos-26
+    environment: mobile-release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: 构建应用及 Safari 扩展资源
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:libs
+          pnpm --filter @code-reader/mobile sync:ios
+      - name: 签名和导出 iOS 安装包
+        env:
+          IOS_TEAM: ${{ secrets.IOS_DEVELOPMENT_TEAM }}
+          CERTIFICATE_B64: ${{ secrets.IOS_DISTRIBUTION_P12_B64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          APP_STORE_KEY: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_P8: ${{ secrets.APP_STORE_CONNECT_P8 }}
+        shell: bash
+        run: |
+          : "${IOS_TEAM:?缺少 Apple Developer Team ID}" "${CERTIFICATE_B64:?缺少 Apple 发行证书}"
+          : "${CERTIFICATE_PASSWORD:?缺少发行证书密码}" "${APP_STORE_KEY:?缺少 App Store Connect Key ID}"
+          : "${APP_STORE_ISSUER:?缺少 App Store Connect Issuer ID}" "${APP_STORE_P8:?缺少 App Store Connect 私钥}"
+          [[ "$IOS_TEAM" =~ ^[A-Z0-9]{10}$ && "$APP_STORE_KEY" =~ ^[A-Z0-9]{10}$ ]]
+          umask 077
+          keychain="$RUNNER_TEMP/codereader-distribution.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          certificate="$RUNNER_TEMP/codereader-distribution.p12"
+          api_key="$RUNNER_TEMP/AuthKey_${APP_STORE_KEY}.p8"
+          trap 'security delete-keychain "$keychain" || true; rm -f "$certificate" "$api_key"' EXIT
+          printf '%s' "$CERTIFICATE_B64" | base64 -D > "$certificate"
+          printf '%s' "$APP_STORE_P8" > "$api_key"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 18000 "$keychain"
+          security import "$certificate" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$api_key" -authenticationKeyID "$APP_STORE_KEY" -authenticationKeyIssuerID "$APP_STORE_ISSUER")
+          xcodebuild archive -project packages/mobile/ios/App/App.xcodeproj -scheme App -configuration Release -destination generic/platform=iOS \
+            -archivePath "$RUNNER_TEMP/CodeReader.xcarchive" "${auth[@]}" DEVELOPMENT_TEAM="$IOS_TEAM" \
+            MARKETING_VERSION="$CODE_READER_MOBILE_VERSION" CURRENT_PROJECT_VERSION="$CODE_READER_MOBILE_BUILD"
+          options="$RUNNER_TEMP/CodeReaderExport.plist"
+          /usr/libexec/PlistBuddy -c 'Add :method string app-store-connect' -c 'Add :signingStyle string automatic' \
+            -c "Add :teamID string $IOS_TEAM" -c 'Add :manageAppVersionAndBuildNumber bool false' "$options"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/CodeReader.xcarchive" -exportPath "$RUNNER_TEMP/codereader-ios" \
+            -exportOptionsPlist "$options" "${auth[@]}"
+      - name: 保留签名产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: Code-Reader-iOS-${{ inputs.version }}-${{ inputs.build_number }}
+          path: ${{ runner.temp }}/codereader-ios/*.ipa
+          if-no-files-found: error
+      - name: 上传 App Store Connect 构建
+        if: inputs.upload
+        env:
+          APP_STORE_KEY: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_P8: ${{ secrets.APP_STORE_CONNECT_P8 }}
+        shell: bash
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/store-upload"
+          export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/store-upload"
+          key="$API_PRIVATE_KEYS_DIR/AuthKey_${APP_STORE_KEY}.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$APP_STORE_P8" > "$key"
+          packages=("$RUNNER_TEMP/codereader-ios/"*.ipa)
+          [[ ${#packages[@]} -eq 1 && -f "${packages[0]}" ]]
+          xcrun altool --upload-app --type ios --file "${packages[0]}" --apiKey "$APP_STORE_KEY" --apiIssuer "$APP_STORE_ISSUER"

@@ -34,8 +34,10 @@ function createHost(): SandboxHost {
       getContent: vi.fn(() => 'hello'),
       setContent: vi.fn(),
       getSelection: vi.fn(() => ''),
+      getMarkdownSelection: vi.fn(() => '**粗体**'),
       replaceSelection: vi.fn(),
       insertText: vi.fn(),
+      insertMarkdown: vi.fn(),
       getCursorPosition: vi.fn(() => ({ line: 1, column: 1 })),
       setCursorPosition: vi.fn(),
       getLanguage: vi.fn(() => 'latex' as const),
@@ -70,6 +72,21 @@ describe('createSandboxedContext', () => {
     const context = createSandboxedContext(manifest(['editor:read', 'editor:write']), ['editor:read'], host);
     expect(() => context.editor.insertText('x')).toThrow(PermissionDeniedError);
     expect(host.editor.insertText).not.toHaveBeenCalled();
+  });
+
+  it('Markdown 选区和编辑分别需要读写权限，写入参数必须是字符串', () => {
+    const host = createHost();
+    const plugin = manifest(['editor:read', 'editor:write']);
+    const read = createSandboxedContext(plugin, ['editor:read'], host).editor;
+    const write = createSandboxedContext(plugin, ['editor:write'], host).editor;
+
+    expect(read.getMarkdownSelection()).toBe('**粗体**');
+    expect(() => read.insertMarkdown('## 标题')).toThrow(PermissionDeniedError);
+    expect(() => write.getMarkdownSelection()).toThrow(PermissionDeniedError);
+    expect(() => write.insertMarkdown(null as unknown as string)).toThrow(TypeError);
+    expect(host.editor.insertMarkdown).not.toHaveBeenCalled();
+    write.insertMarkdown('## 标题');
+    expect(host.editor.insertMarkdown).toHaveBeenCalledWith('## 标题');
   });
 
   it('授予了但 manifest 未声明的权限同样无效', () => {

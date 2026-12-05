@@ -179,6 +179,7 @@ class Node {
   prev: Node | null = null;
   next: Node | null = null;
   url?: string;
+  destination?: InlineNode['destination'];
   title?: string;
   footnoteId?: string;
   name?: string;
@@ -303,7 +304,8 @@ export class InlineParser {
 
   constructor(
     private readonly options: ResolvedOptions,
-    context: Partial<InlineContext> = {}
+    context: Partial<InlineContext> = {},
+    private readonly linkDestinations = false,
   ) {
     this.context = {
       references: context.references ?? new Map(),
@@ -670,7 +672,7 @@ export class InlineParser {
     if (close >= this.subject.length) return false;
     this.sawFootnotes = true;
     const node = new Node(InlineType.FootnoteRef, this.subject.slice(start, close + 1), start, close + 1);
-    node.inlineChildren = new InlineParser(this.options, this.context).parse(
+    node.inlineChildren = new InlineParser(this.options, this.context, this.linkDestinations).parse(
       this.subject.slice(start + 2, close),
       this.originOf(start + 2, close)
     );
@@ -1059,6 +1061,11 @@ export class InlineParser {
     return unescapeString(this.subject.slice(start, this.pos));
   }
 
+  private destinationRange(start: number): NonNullable<LinkReference['destination']> {
+    const bracket = Number(this.subject[start] === '<');
+    return { start: start + bracket, end: this.pos - bracket };
+  }
+
   private parseLinkTitle(): string | null {
     const match = LINK_TITLE.exec(this.subject.slice(this.pos));
     if (!match) return null;
@@ -1078,7 +1085,7 @@ export class InlineParser {
    * 从文本开头解析一条链接引用定义 [label]: destination "title"（块级，段落开头）。
    * 成功时返回规范化的标签、目标、标题与占用的长度；不是定义时返回 null
    */
-  parseReference(text: string): { label: string; url: string; title: string; length: number } | null {
+  parseReference(text: string): (LinkReference & { label: string; length: number }) | null {
     this.subject = text;
     this.pos = 0;
     const labelLength = this.parseLinkLabel();
@@ -1086,8 +1093,10 @@ export class InlineParser {
     const label = normalizeReference(text.slice(0, labelLength));
     this.pos++;
     this.skipSpaces();
+    const start = this.pos;
     const url = this.parseLinkDestination();
     if (url === null) return null;
+    const destination = this.linkDestinations ? this.destinationRange(start) : undefined;
 
     const beforeTitle = this.pos;
     this.skipSpaces();
@@ -1103,7 +1112,7 @@ export class InlineParser {
       end = lineEnd.exec(this.subject.slice(this.pos));
     }
     if (!end || label === '') return null;
-    return { label, url, title: title ?? '', length: this.pos + end[0].length };
+    return { label, url, destination, title: title ?? '', length: this.pos + end[0].length };
   }
 
   private parseCloseBracket(block: Node): boolean {
@@ -1125,14 +1134,17 @@ export class InlineParser {
     let url: string | null = null;
     let title = '';
     let matched = false;
+    let destinationRange: InlineNode['destination'];
 
     // 行内链接 [text](destination "title")
     if (this.subject[this.pos] === '(') {
       this.pos++;
       this.skipSpaces();
+      const destinationStart = this.pos;
       const destination = this.parseLinkDestination();
       if (destination !== null) {
         const beforeTitle = this.pos;
+        const range = this.linkDestinations ? this.destinationRange(destinationStart) : undefined;
         this.skipSpaces();
         const parsedTitle = this.pos > beforeTitle ? this.parseLinkTitle() : null;
         this.skipSpaces();
@@ -1140,6 +1152,7 @@ export class InlineParser {
           this.pos++;
           url = destination;
           title = parsedTitle ?? '';
+          destinationRange = range;
           matched = true;
         }
       }
@@ -1175,6 +1188,7 @@ export class InlineParser {
 
     const node = new Node(image ? InlineType.Image : InlineType.Link, '', opener.node.start, this.pos);
     node.url = url;
+    node.destination = destinationRange;
     node.title = title;
     let child = opener.node.next;
     while (child) {
@@ -1280,6 +1294,10 @@ export class InlineParser {
       };
       if (children) converted.children = children;
       if (node.url !== undefined) converted.url = node.url;
+      if (node.destination) {
+        const { start, end } = this.position(node.destination.start, node.destination.end);
+        converted.destination = { start, end };
+      }
       if (node.title) converted.title = node.title;
       if (node.type === InlineType.Image) converted.alt = children ? plainText(children) : '';
       if (node.footnoteId !== undefined) converted.footnoteId = node.footnoteId;

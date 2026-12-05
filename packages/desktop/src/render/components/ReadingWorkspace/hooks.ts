@@ -14,6 +14,7 @@ import {
   DEFAULT_READING_SETTINGS,
   loadReadingSettings,
   normalizeReadingSettings,
+  READING_SETTINGS_STORAGE_KEY,
   saveReadingSettings,
   type ReadingSettings,
 } from '../../lib/reading';
@@ -42,6 +43,17 @@ export function useReadingSettings(): {
   useEffect(() => {
     saveReadingSettings(settings);
   }, [settings]);
+
+  useEffect(() => {
+    const reload = () => setSettings(loadReadingSettings());
+    const storage = (event: StorageEvent) => { if (event.key === READING_SETTINGS_STORAGE_KEY) reload(); };
+    window.addEventListener('code-reader:profile-layout', reload);
+    window.addEventListener('storage', storage);
+    return () => {
+      window.removeEventListener('code-reader:profile-layout', reload);
+      window.removeEventListener('storage', storage);
+    };
+  }, []);
 
   const updateSettings = useCallback((patch: Partial<ReadingSettings>) => {
     setSettings((previous) => normalizeReadingSettings({ ...previous, ...patch }));

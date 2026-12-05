@@ -2,6 +2,7 @@
 // 图谱数据处理：局部图谱裁剪、搜索匹配
 // ================================
 
+import { graphNeighbors } from '@code-reader/vault-views/graph-neighborhood';
 import type { GraphData } from '../../lib/links';
 
 /**
@@ -11,30 +12,7 @@ import type { GraphData } from '../../lib/links';
 export function localGraph(data: GraphData, focusId: string, depth: number): GraphData | null {
   if (!data.nodes.some((node) => node.id === focusId)) return null;
 
-  const adjacency = new Map<string, string[]>();
-  const connect = (a: string, b: string) => {
-    const list = adjacency.get(a);
-    if (list) list.push(b);
-    else adjacency.set(a, [b]);
-  };
-  for (const edge of data.edges) {
-    connect(edge.source, edge.target);
-    connect(edge.target, edge.source);
-  }
-
-  const kept = new Set([focusId]);
-  let frontier = [focusId];
-  for (let hop = 0; hop < depth && frontier.length > 0; hop++) {
-    const next: string[] = [];
-    for (const id of frontier) {
-      for (const neighbor of adjacency.get(id) ?? []) {
-        if (kept.has(neighbor)) continue;
-        kept.add(neighbor);
-        next.push(neighbor);
-      }
-    }
-    frontier = next;
-  }
+  const kept = graphNeighbors(data.edges, focusId, depth);
 
   return {
     nodes: data.nodes.filter((node) => kept.has(node.id)),

@@ -90,7 +90,7 @@ function locate(row: SearchableRow, line: number, text: string): SourceLocation 
   if (!isWritingDocument(row)) return { line, block: 0, text };
   const fileType = getFileTypeId(row.title);
   if (fileType === 'plain') return { line, block: line - 1 };
-  if (fileType === 'latex') return { line, block: 0 };
+  if (fileType === 'latex' || fileType === 'canvas' || fileType === 'base') return { line, block: 0 };
   return { line, block: topLevelBlockAtLine(row.content, line - 1) ?? 0 };
 }
 

@@ -5,8 +5,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import type { SubscribeQuery } from '@code-reader/vault-search/react';
 import type { HybridSearchResult } from '../../../types/electron';
 import type { DocumentSearchResult } from '../../../lib/writing';
+import { VaultQueryContext } from '../../../lib/vault-query/context';
 import { mergeSearchResults } from '../search-results';
 import { Snippet } from '../Snippet';
 import { highlight } from '../../../../shared/search-highlight';
@@ -93,6 +95,151 @@ describe('SearchPanel', () => {
     render(<SearchPanel {...props} />);
     return props;
   }
+
+  it('在全局搜索面板提供知识库查询入口和语法提示', () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole('tab', { name: '知识库查询' }));
+    expect(screen.getByText('查询语法')).toBeTruthy();
+    expect(screen.queryByTitle('按类型筛选')).toBeNull();
+  });
+
+  function renderVaultPanel() {
+    const requests: Array<{
+      receive: Parameters<SubscribeQuery>[2];
+      close: ReturnType<typeof vi.fn>;
+      setLimit: ReturnType<typeof vi.fn>;
+    }> = [];
+    const subscribe = vi.fn((_query: string, _limit: number, receive: Parameters<SubscribeQuery>[2]) => {
+      const request = { receive, close: vi.fn(), setLimit: vi.fn() };
+      requests.push(request);
+      return request;
+    });
+    const open = vi.fn();
+    const describeResult = vi.fn((path: string) => ({
+      id: path, title: path.slice(path.lastIndexOf('/') + 1), type: 'webpage' as const,
+    }));
+    const props = { isOpen: true, onClose: vi.fn(), onOpenItem: vi.fn() };
+    const context = {
+      subscribe,
+      describe: describeResult,
+      open,
+    };
+    const panel = (isOpen: boolean) => <VaultQueryContext.Provider value={context}>
+      <SearchPanel {...props} isOpen={isOpen} />
+    </VaultQueryContext.Provider>;
+    const renderResult = render(panel(true));
+    return { subscribe, open, props, requests, renderResult, panel, describeResult };
+  }
+
+  it('查询结果显示路径、源码行和高亮，并按页加载及键盘打开', async () => {
+    const { subscribe, requests, open, props, renderResult } = renderVaultPanel();
+    const input = screen.getByLabelText('搜索');
+    fireEvent.click(screen.getByTitle('按类型筛选'));
+    fireEvent.click(screen.getByRole('button', { name: '笔记' }));
+    fireEvent.change(input, { target: { value: 'tag:#研究' } });
+    fireEvent.click(screen.getByRole('tab', { name: '知识库查询' }));
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(subscribe).toHaveBeenCalledWith('tag:#研究', expect.any(Number), expect.any(Function));
+    expect(hybrid).not.toHaveBeenCalled();
+    expect(databaseAll).not.toHaveBeenCalled();
+
+    const location = { from: 7, to: 9, line: 3, term: '研究' };
+    const hits = [
+      { path: '项目/甲.md', location, excerpt: { text: '待办 研究 <img src=x>', from: 3, to: 5 } },
+      { path: '项目/乙.md', location },
+    ];
+    act(() => requests[0]!.receive({ hits, total: 3 }));
+    expect(screen.getByText('项目/甲.md')).toBeTruthy();
+    expect(screen.getAllByText('第 3 行')).toHaveLength(2);
+    expect(renderResult.container.querySelector('mark')?.textContent).toBe('研究');
+    expect(renderResult.container.querySelector('img')).toBeNull();
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    const more = screen.getByRole('button', { name: '显示更多' });
+    more.focus();
+    fireEvent.click(more);
+    expect(document.activeElement).toBe(input);
+    expect(requests[0]!.setLimit).toHaveBeenCalledWith(3);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    act(() => requests[0]!.receive({ hits: [...hits, { path: '项目/丙.md' }], total: 3 }));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(open).toHaveBeenCalledWith('项目/乙.md', location);
+    expect(props.onOpenItem).not.toHaveBeenCalled();
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '清空' }));
+    expect(screen.getByRole('button', { name: 'tag:#研究' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: '全文' }));
+    expect(screen.getByRole('button', { name: '清除筛选' })).toBeTruthy();
+  });
+
+  it('托管库同路径命中各自保留身份并独立打开', async () => {
+    const { requests, open, describeResult } = renderVaultPanel();
+    describeResult.mockImplementation((id) => ({ id, title: `条目 ${id}`, type: 'webpage' }));
+    fireEvent.click(screen.getByRole('tab', { name: '知识库查询' }));
+    const input = screen.getByLabelText('搜索');
+    fireEvent.change(input, { target: { value: '研究' } });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+
+    const path = '项目/重名.md';
+    const first = { key: 'managed-1', path, location: { from: 1, to: 3, term: '研究', line: 2 } };
+    const second = { key: 'managed-2', path, location: { from: 4, to: 6, term: '研究', line: 4 } };
+    act(() => requests[0]!.receive({ hits: [first, second], total: 2 }));
+    expect(screen.getAllByText(path)).toHaveLength(2);
+    const firstTitle = screen.getByText('条目 managed-1');
+    act(() => requests[0]!.receive({ hits: [second, first], total: 2 }));
+    expect(screen.getByText('条目 managed-1')).toBe(firstTitle);
+
+    fireEvent.click(firstTitle);
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(open.mock.calls).toEqual([[first.key, first.location], [second.key, second.location]]);
+  });
+
+  it('文本变化和关闭面板后取消订阅，语法错误不被旧结果覆盖', async () => {
+    const { subscribe, requests, renderResult, panel } = renderVaultPanel();
+    const input = screen.getByLabelText('搜索');
+    fireEvent.click(screen.getByRole('tab', { name: '知识库查询' }));
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(subscribe).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: 'old' } });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    fireEvent.change(input, { target: { value: 'content:"' } });
+    expect(requests[0]!.close).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    act(() => requests[1]!.receive({ hits: [], total: 0, error: '短语缺少结束引号' }));
+    act(() => requests[0]!.receive({ hits: [{ path: '旧结果.md' }], total: 1 }));
+    expect(screen.getByRole('alert').textContent).toBe('短语缺少结束引号');
+    expect(screen.queryByText('旧结果.md')).toBeNull();
+
+    renderResult.rerender(panel(false));
+    expect(requests[1]!.close).toHaveBeenCalledOnce();
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(subscribe).toHaveBeenCalledTimes(2);
+  });
+
+  it('输入法组词期间不订阅也不处理回车或退出键', async () => {
+    const { subscribe, requests, open, props } = renderVaultPanel();
+    const input = screen.getByLabelText('搜索');
+    fireEvent.click(screen.getByRole('tab', { name: '知识库查询' }));
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: 'tag:#yanjiu' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(subscribe).not.toHaveBeenCalled();
+    expect(props.onClose).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: 'tag:#研究' } });
+    fireEvent.compositionEnd(input);
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(subscribe).toHaveBeenCalledWith('tag:#研究', expect.any(Number), expect.any(Function));
+    act(() => requests[0]!.receive({ hits: [{ path: '项目/甲.md' }], total: 1 }));
+    fireEvent.click(screen.getByRole('option'));
+    expect(open).toHaveBeenCalledWith('项目/甲.md', undefined);
+  });
 
   it('防抖后同时搜索两路，分组展示，打开时交由调用方按条目类型路由', async () => {
     searchDocuments.mockResolvedValue([doc('d1', '写作文档A')]);

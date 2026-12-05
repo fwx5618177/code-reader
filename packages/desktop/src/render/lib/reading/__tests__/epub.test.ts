@@ -15,7 +15,7 @@ import {
   parseNcx,
   parseOpf,
   resolveEpubPath,
-} from '../epub';
+} from '@code-reader/reading-formats/epub';
 import { buildEpub, CONTAINER, NCX, OPF } from './epub-fixture';
 
 describe('resolveEpubPath', () => {

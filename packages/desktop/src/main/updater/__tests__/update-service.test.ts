@@ -24,6 +24,7 @@ function setup(overrides: Partial<UpdateServiceDeps> = {}, answers: number[] = [
     updater,
     currentVersion: '0.1.0',
     canInstallInPlace: async () => true,
+    checkForRelease: vi.fn(async () => AVAILABLE),
     showMessage: vi.fn(async (message: UpdateMessage) => {
       messages.push(message);
       return answers.shift() ?? 0;
@@ -58,7 +59,7 @@ describe('检查结果', () => {
   });
 
   it('自动检查：没有新版本或检查失败（如离线）时不打扰用户', async () => {
-    const { service, updater, messages, deps } = setup();
+    const { service, updater, messages, deps } = setup({ checkForRelease: async () => UP_TO_DATE });
     updater.checkForUpdates.mockResolvedValueOnce(UP_TO_DATE);
     await service.checkInBackground();
     updater.checkForUpdates.mockResolvedValueOnce(null);
@@ -116,7 +117,7 @@ describe('能原地安装', () => {
   });
 });
 
-describe('不能原地安装（未签名的 macOS 应用）', () => {
+describe('从官方下载页更新', () => {
   it('提示新版本并打开对应版本的下载页，不下载', async () => {
     const { service, updater, messages, deps } = setup(
       { canInstallInPlace: async () => false },
@@ -127,9 +128,26 @@ describe('不能原地安装（未签名的 macOS 应用）', () => {
       message: '发现新版本 0.2.0',
       buttons: ['前往下载', '稍后'],
     });
-    expect(messages[0]!.detail).toContain('没有 Apple 开发者签名');
+    expect(deps.checkForRelease).toHaveBeenCalledTimes(1);
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
     expect(deps.openExternal).toHaveBeenCalledWith('https://example.com/releases/tag/v0.2.0');
     expect(updater.downloadUpdate).not.toHaveBeenCalled();
+  });
+
+  it('原地更新器不可用时通过发布源检查，仍能提示并打开官方下载页', async () => {
+    const { service, updater, deps, messages } = setup({}, [0]);
+    updater.checkForUpdates.mockResolvedValueOnce(null);
+    await service.checkNow();
+    expect(messages[0]).toMatchObject({ message: '发现新版本 0.2.0', buttons: ['前往下载', '稍后'] });
+    expect(deps.openExternal).toHaveBeenCalledWith('https://example.com/releases/tag/v0.2.0');
+    expect(updater.downloadUpdate).not.toHaveBeenCalled();
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+  });
+
+  it('没有与当前安装包匹配的新版时给出对应结果', async () => {
+    const { service, messages } = setup({ canInstallInPlace: async () => false, checkForRelease: async () => UP_TO_DATE });
+    await service.checkNow();
+    expect(messages[0]?.message).toBe('没有适用于当前安装包的新版本');
   });
 
   it('打开下载页失败只记录警告', async () => {

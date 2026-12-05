@@ -3,20 +3,24 @@
 // 目录名即插件 ID（格式由主进程列目录时约束），清单中的 id 必须与目录名一致。
 // 贡献点的数据结构沿用 @code-reader/plugin-system 的定义，这里只接受桌面端已有界面入口的部分：
 // commands、keybindings、menus["editor/context"]（斜杠菜单）、toolbar（标签栏按钮）、views（侧栏视图）、configuration、
-// themes（外观设置中可选的配色）、languages（代码块语言）
+// themes（外观设置中可选的配色）、languages（代码块语言）、baseLayouts（Base 布局）、fileTypes（附件阅读）
 // ================================
 
 import { isValidVersionRange, parseActivationEvent } from '@code-reader/plugin-system/lifecycle';
+import { attachmentMimeType } from '@code-reader/reading-formats/attachments';
+import { DOCUMENT_EXTENSIONS } from '@code-reader/reading-formats/document-extensions';
 import { isLanguageSupported } from '../editor/languages';
 import { parseKeybinding, type Platform } from './keybindings';
 import { isPermission, type Permission } from './sandbox';
 import { isColorValue, isThemeColorVariable } from './themes';
 import type {
+  BaseLayoutContribution,
   CommandContribution,
   EditorLanguage,
   PluginConfiguration,
   PluginConfigurationProperty,
   PluginDependency,
+  PluginFileReader,
   PluginKeybinding,
   PluginLanguage,
   PluginManifest,
@@ -67,6 +71,8 @@ const MAX_CONFIGURATION_PROPERTIES = 50;
 const MAX_ENUM_VALUES = 50;
 const MAX_THEMES = 5;
 const MAX_LANGUAGES = 10;
+const BASE_LAYOUT_KINDS: ReadonlySet<string> = new Set(['table', 'cards', 'list', 'kanban', 'map']);
+const BASE_LAYOUT_ROLES = ['title', 'image', 'groupBy', 'coordinates', 'markerIcon', 'markerColor', 'markerSize'] as const;
 const LANGUAGE_NAME = /^[A-Za-z0-9][\w+#.-]{0,31}$/;
 const PLATFORMS: readonly Platform[] = ['mac', 'win', 'linux'];
 
@@ -130,6 +136,83 @@ function validateList<T>(
     if (value !== null) result.push(value);
   });
   return result;
+}
+
+function validateBaseLayouts(raw: unknown, permissions: readonly Permission[], errors: string[]): BaseLayoutContribution[] {
+  const seen = new Set<string>();
+  const layouts = validateList<BaseLayoutContribution>(raw, 'contributes.baseLayouts', errors, (item, label) => {
+    const { id, name, layout } = item;
+    if (typeof id !== 'string' || !IDENTIFIER.test(id) || seen.has(id)) {
+      errors.push(`${label}.id 必须是唯一的布局 ID`);
+      return null;
+    }
+    if (typeof name !== 'string' || !name.trim() || name.length > MAX_VIEW_NAME_LENGTH || /[\u0000-\u001f\u007f-\u009f]/u.test(name)) {
+      errors.push(`${label}.name 必须是有效的布局名称`);
+      return null;
+    }
+    if (typeof layout !== 'string' || !BASE_LAYOUT_KINDS.has(layout)) {
+      errors.push(`${label}.layout 必须是宿主支持的 Base 布局`);
+      return null;
+    }
+    const roles: NonNullable<BaseLayoutContribution['roles']> = {};
+    if (item.roles !== undefined) {
+      if (!isRecord(item.roles)) {
+        errors.push(`${label}.roles 必须是属性绑定对象`);
+        return null;
+      }
+      for (const [key, value] of Object.entries(item.roles)) {
+        const role = BASE_LAYOUT_ROLES.find((candidate) => candidate === key);
+        if (!role || typeof value !== 'string' || !value.trim() || value.length > 256 || /[\u0000-\u001f\u007f-\u009f]/u.test(value)) {
+          errors.push(`${label}.roles 中有不支持的角色或属性`);
+          return null;
+        }
+        roles[role] = value.trim();
+      }
+    }
+    seen.add(id);
+    return { id, name: name.trim(), layout: layout as BaseLayoutContribution['layout'], ...(item.roles === undefined ? {} : { roles }) };
+  }, 24);
+  if (layouts.length && !permissions.includes('ui:base-layout')) {
+    errors.push('Base 布局贡献必须声明 ui:base-layout 权限');
+  }
+  return layouts;
+}
+
+const builtInFileExtensions = new Set(Object.values(DOCUMENT_EXTENSIONS).flat());
+
+function validateFileReaders(raw: unknown, permissions: readonly Permission[], errors: string[]): PluginFileReader[] {
+  const ids = new Set<string>();
+  const seen = new Set<string>();
+  const readers = validateList<PluginFileReader>(raw, 'contributes.fileTypes', errors, (item, label) => {
+    const { id, name, reader = 'text', extensions } = item;
+    if (typeof id !== 'string' || !IDENTIFIER.test(id) || ids.has(id)) {
+      errors.push(`${label}.id 必须是唯一的文件类型 ID`);
+      return null;
+    }
+    if (typeof name !== 'string' || !name.trim() || name.length > MAX_VIEW_NAME_LENGTH || /[\u0000-\u001f\u007f-\u009f]/u.test(name)) {
+      errors.push(`${label}.name 必须是有效的文件类型名称`);
+      return null;
+    }
+    if (reader !== 'text' && reader !== 'markdown' && reader !== 'json') {
+      errors.push(`${label}.reader 必须是 text、markdown 或 json`);
+      return null;
+    }
+    if (!Array.isArray(extensions) || !extensions.length || extensions.length > 12 ||
+        !extensions.every((value) => typeof value === 'string' && /^\.?[a-z0-9][a-z0-9_-]{0,15}$/i.test(value))) {
+      errors.push(`${label}.extensions 必须包含 1～12 个有效的文件扩展名`);
+      return null;
+    }
+    const normalized = [...new Set(extensions.map((value: string) => `.${value.replace(/^\./, '').toLowerCase()}`))];
+    if (normalized.some((value) => seen.has(value) || builtInFileExtensions.has(value) || attachmentMimeType(`file${value}`))) {
+      errors.push(`${label}.extensions 与应用内置格式或此插件的其他贡献重复`);
+      return null;
+    }
+    ids.add(id);
+    for (const value of normalized) seen.add(value);
+    return { id, name: name.trim(), reader, extensions: normalized };
+  }, 24);
+  if (readers.length && !permissions.includes('ui:file-reader')) errors.push('文件阅读贡献必须声明 ui:file-reader 权限');
+  return readers;
 }
 
 function validateCommands(raw: unknown, errors: string[]): CommandContribution[] {
@@ -278,6 +361,13 @@ function validateConfigurationProperty(key: string, raw: unknown, errors: string
     return null;
   }
   const property: PluginConfigurationProperty = { type, default: defaultValue };
+  if (raw.sync !== undefined) {
+    if (typeof raw.sync !== 'boolean') {
+      errors.push(`${label}.sync 必须是布尔值`);
+      return null;
+    }
+    property.sync = raw.sync;
+  }
   const description = optionalString(raw, 'description', MAX_DESCRIPTION_LENGTH, errors, `${label}.description`);
   if (description !== undefined) property.description = description;
 
@@ -545,6 +635,10 @@ export function validateManifest(raw: unknown, directoryName: string): ManifestV
   };
   const configuration = validateConfiguration(source.configuration, errors);
   if (configuration) contributions.configuration = configuration;
+  const baseLayouts = validateBaseLayouts(source.baseLayouts, declared, errors);
+  if (baseLayouts.length) contributions.baseLayouts = baseLayouts;
+  const fileTypes = validateFileReaders(source.fileTypes, declared, errors);
+  if (fileTypes.length) contributions.fileTypes = fileTypes;
   const dependencies = validateDependencies(raw.dependencies, directoryName, errors);
   const activationEvents = validateActivationEvents(
     raw.activationEvents,

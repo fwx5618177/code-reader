@@ -12,10 +12,10 @@
 // - ProseMirror 管理自己的状态 - React 状态变化不影响光标
 // ================================
 
-import React, { useEffect, useRef, useState, useCallback, useMemo, memo } from 'react';
+import React, { useContext, useEffect, useRef, useState, useCallback, useMemo, memo } from 'react';
 import { EditorState, Transaction, Plugin, PluginKey, TextSelection } from 'prosemirror-state';
 import { EditorView, Decoration, DecorationSet } from 'prosemirror-view';
-import type { Schema } from 'prosemirror-model';
+import type { Node as PMNode, Schema } from 'prosemirror-model';
 import { splitListItem, liftListItem, sinkListItem } from 'prosemirror-schema-list';
 import { history, undo, redo } from 'prosemirror-history';
 import { keymap } from 'prosemirror-keymap';
@@ -23,6 +23,7 @@ import { baseKeymap, toggleMark, setBlockType, wrapIn, chainCommands, exitCode }
 import { dropCursor } from 'prosemirror-dropcursor';
 import { gapCursor } from 'prosemirror-gapcursor';
 import { createEditorPlugins } from '../../lib/editor';
+import { BaseEmbedActionsContext } from '../../lib/bases/base-embed-context';
 import {
   markdownSchema,
   parseContent,
@@ -41,6 +42,7 @@ import {
   createBlockIdPlugin,
   extractHeadings,
   findLinkTargetInDoc,
+  linkAnchorId,
   summarizeDocBlocks,
   parseWikiLinkInner,
   wikiLinkRef,
@@ -50,7 +52,7 @@ import {
   type WikiLinkParts,
   type RevealRequest,
 } from '../../lib/markdown';
-import { normalizeLinkTarget, useLinkResolver } from '../../lib/links';
+import { normalizeLinkTarget, openMarkdownAnchor, useLinkResolver } from '../../lib/links';
 import {
   Bold,
   Italic,
@@ -85,6 +87,7 @@ import { createMathInlineView, createMathBlockView } from './MathNodeView';
 import { createListItemView } from './ListItemView';
 import { createWikiEmbedView } from './WikiEmbedView';
 import { createMediaImageView } from './MediaImageView';
+import { insertMarkdown, markdownSelection } from './plugin-markdown';
 import { DocumentPreview } from './DocumentPreview';
 import { LatexEditor } from './LatexEditor';
 import { resolveDocumentType } from '../../lib/documents/file-types';
@@ -147,10 +150,14 @@ export interface RichEditorProps {
   fileType?: 'markdown' | 'latex' | 'plain';
   /** 文件名（用于推断文件类型） */
   fileName?: string;
+  documentId?: string;
+  /** 磁盘正文不走旧版数据库 HTML 迁移。 */
+  sourceFile?: boolean;
   /** 可链接的文档标题与别名（[[ 补全来源） */
   linkTargets?: readonly CompletionLinkTarget[];
   /** 点击双向链接（参数为 目标#标题 形式的引用） */
-  onWikiLinkClick?: (target: string) => void;
+  onWikiLinkClick?: (target: string, sourceId?: string) => void;
+  onNavigateAnchor?: (documentId: string, heading: string) => void;
   /** 滚动到指定标题、块或源码位置（见 RevealRequest），每个请求对象只执行一次 */
   revealHeading?: RevealRequest | null;
   /** [[文档#^ 补全选中其他文档中没有 ID 的块：在写入位置写入块 ID */
@@ -177,6 +184,7 @@ export interface RichEditorProps {
  * Content changes are handled internally by ProseMirror, not by React
  */
 function arePropsEqual(prevProps: RichEditorProps, nextProps: RichEditorProps): boolean {
+  if (prevProps.documentId !== nextProps.documentId || prevProps.sourceFile !== nextProps.sourceFile) return false;
   // Always re-render if initialContent changes (new document loaded)
   if (prevProps.initialContent !== nextProps.initialContent) {
     return false;
@@ -215,6 +223,7 @@ function arePropsEqual(prevProps: RichEditorProps, nextProps: RichEditorProps): 
   // 链接目标与链接点击回调变化频率很低，重渲染以更新 ref
   if (prevProps.linkTargets !== nextProps.linkTargets) return false;
   if (prevProps.onWikiLinkClick !== nextProps.onWikiLinkClick) return false;
+  if (prevProps.onNavigateAnchor !== nextProps.onNavigateAnchor) return false;
   if (prevProps.revealHeading !== nextProps.revealHeading) return false;
   if (prevProps.onAssignBlockId !== nextProps.onAssignBlockId) return false;
   if (prevProps.active !== nextProps.active) return false;
@@ -626,6 +635,10 @@ const pluginSlashCommands = (): ExternalSlashCommand[] =>
     run: () => pluginService.runCommand(item.pluginId, item.commandId),
   }));
 
+function fileTextStyle(content: string) {
+  return { bom: content.startsWith('\uFEFF') ? '\uFEFF' : '', eol: /\r\n?|\n/.exec(content)?.[0] ?? '\n' };
+}
+
 /**
  * RichEditor Component
  *
@@ -646,8 +659,11 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
   className = '',
   fileType,
   fileName,
+  documentId,
+  sourceFile = false,
   linkTargets,
   onWikiLinkClick,
+  onNavigateAnchor,
   revealHeading,
   onAssignBlockId,
   active = true,
@@ -669,20 +685,31 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
 
   const onWikiLinkClickRef = useRef(onWikiLinkClick);
   onWikiLinkClickRef.current = onWikiLinkClick;
+  const onNavigateAnchorRef = useRef(onNavigateAnchor);
+  onNavigateAnchorRef.current = onNavigateAnchor;
 
   const onAssignBlockIdRef = useRef(onAssignBlockId);
   onAssignBlockIdRef.current = onAssignBlockId;
 
   // 链接解析（嵌入内容与 [[文档# 标题补全）与当前文档标题（嵌入的循环检测）
-  const linkResolver = useLinkResolver();
+  const linkResolver = useLinkResolver(documentId);
   const linkResolverRef = useRef(linkResolver);
   linkResolverRef.current = linkResolver;
+  const baseActions = useContext(BaseEmbedActionsContext);
+  const baseActionsRef = useRef(baseActions);
+  baseActionsRef.current = baseActions;
   const documentTitleRef = useRef(userOptions?.title ?? '');
   documentTitleRef.current = userOptions?.title ?? '';
   const embedViewsRef = useRef<{ refresh: () => void } | null>(null);
 
   // 存储格式：.md 等为 Markdown，.txt 为纯文本
   const format: ContentFormat = formatForFileType(fileType);
+  const fileStyle = useRef(sourceFile ? fileTextStyle(initialContent) : null);
+  const serializeEditorContent = useCallback((doc: PMNode) => {
+    const content = serializeContent(doc, format);
+    const style = fileStyle.current;
+    return style ? style.bom + (style.eol === '\n' ? content : content.replace(/\n/g, style.eol)) : content;
+  }, [format]);
 
   const onTitleChangeRef = useRef(userOptions?.onTitleChange);
   onTitleChangeRef.current = userOptions?.onTitleChange;
@@ -741,6 +768,7 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
 
   // Refs
   const editorContainerRef = useRef<HTMLDivElement>(null);
+  const previewScroll = useRef<HTMLDivElement>(null);
   const editorViewRef = useRef<EditorView | null>(null);
 
   // 搜索相关状态
@@ -786,7 +814,7 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
     const isMarkdown = format === 'markdown';
 
     // 解析初始内容（旧版 HTML 内容兼容读入，下次保存时转为 Markdown）
-    const doc = parseContent(initialContent, format);
+    const doc = parseContent(initialContent, format, { legacyHtml: !sourceFile });
 
     // 创建搜索高亮插件
     const searchHighlightPlugin = new Plugin({
@@ -856,11 +884,23 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
     // 点击双向链接：[[#标题]] / [[#^块]] 在当前文档内跳转，其余交给上层打开
     const openWikiRef = (editorView: EditorView, ref: string) => {
       const parts = parseWikiLinkInner(ref);
-      if (parts && !parts.target && parts.heading) revealLinkTargetInView(editorView, parts.heading);
-      else onWikiLinkClickRef.current?.(ref);
+      if (parts && !parts.target && parts.heading) {
+        if (documentId && onNavigateAnchorRef.current && findLinkTargetInDoc(editorView.state.doc, parts.heading) !== null) {
+          onNavigateAnchorRef.current(documentId, parts.heading);
+        } else revealLinkTargetInView(editorView, parts.heading);
+      } else onWikiLinkClickRef.current?.(ref);
     };
     const wikiLinkClickPlugin = new Plugin({
       props: {
+        handleClick(editorView, _pos, event) {
+          const target = event.target;
+          if (!(target instanceof Element)) return false;
+          const link = target.closest('a[href]');
+          if (editorView.editable && !event.metaKey && !event.ctrlKey && !link?.closest('.wiki-embed-content')) return false;
+          if (!openMarkdownAnchor(link, linkResolverRef.current)) return false;
+          event.preventDefault();
+          return true;
+        },
         handleClickOn(editorView, _pos, node, _nodePos, event) {
           if (node.type === schema.nodes.wiki_link) {
             const { target, heading } = node.attrs as WikiLinkParts;
@@ -882,6 +922,9 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
     // 块级嵌入：渲染时读取最新的链接解析与当前文档（![[#标题]] 指向当前文档）
     const embedViews = createWikiEmbedView((editorView) => ({
       resolveEmbed: linkResolverRef.current?.resolveEmbed,
+      resolveInlineBase: linkResolverRef.current?.resolveInlineBase,
+      openBaseLink: (target) => openWikiRef(editorView, target),
+      baseActions: baseActionsRef.current,
       self: {
         kind: 'note',
         title: documentTitleRef.current,
@@ -941,7 +984,7 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
     const state = EditorState.create({ doc, plugins });
 
     // 最近一次通知父组件的内容，避免重复通知
-    let lastNotified = serializeContent(doc, format);
+    let lastNotified = serializeEditorContent(doc);
 
     const view = new EditorView(editorContainerRef.current, {
       state,
@@ -965,7 +1008,7 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
         if (!transaction.docChanged) return;
 
         // 分块序列化：只有被修改的顶层块会重新序列化
-        const content = serializeContent(newState.doc, format);
+        const content = serializeEditorContent(newState.doc);
         if (content === lastNotified) return;
         lastNotified = content;
 
@@ -992,18 +1035,22 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
     const editorInstance: EditorInstance = {
       language: format,
       getContent(): string {
-        return editorViewRef.current ? serializeContent(editorViewRef.current.state.doc, format) : '';
+        return editorViewRef.current ? serializeEditorContent(editorViewRef.current.state.doc) : '';
       },
       setContent(content: string): void {
         const current = editorViewRef.current;
         if (!current) return;
-        const newDoc = parseContent(content, format);
+        const newDoc = parseContent(content, format, { legacyHtml: !sourceFile });
         current.dispatch(current.state.tr.replaceWith(0, current.state.doc.content.size, newDoc.content));
       },
       getSelection(): string {
         if (!editorViewRef.current) return '';
         const { from, to } = editorViewRef.current.state.selection;
         return editorViewRef.current.state.doc.textBetween(from, to);
+      },
+      getMarkdownSelection(): string {
+        const current = editorViewRef.current;
+        return current ? markdownSelection(current.state) : '';
       },
       replaceSelection(text: string): void {
         if (!editorViewRef.current) return;
@@ -1016,6 +1063,12 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
         const pos = position ?? editorViewRef.current.state.selection.from;
         const tr = editorViewRef.current.state.tr.insertText(text, pos);
         editorViewRef.current.dispatch(tr);
+      },
+      insertMarkdown(markdown: string): void {
+        const current = editorViewRef.current;
+        if (!current?.editable) throw new Error('当前 Markdown 编辑器不可编辑');
+        const tr = insertMarkdown(current.state, markdown);
+        if (tr?.docChanged) current.dispatch(tr);
       },
       getCursorPosition(): { line: number; column: number } {
         // 行号按顶层块计数，列号为块内文本偏移
@@ -1064,19 +1117,31 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
   // 条目列表更新后，被嵌入的内容可能已变化
   useEffect(() => {
     embedViewsRef.current?.refresh();
-  }, [linkResolver]);
+  }, [linkResolver, baseActions]);
 
   // 通过 [[文档#标题]] 打开时滚动到标题（等待首次布局完成）
   useEffect(() => {
     const view = editorViewRef.current;
-    if (!view || !revealHeading || revealedHeadingRequests.has(revealHeading)) return;
+    if (!view || !revealHeading || revealedHeadingRequests.has(revealHeading) || (editorMode === 'preview' && !sourceContent)) return;
     const frame = requestAnimationFrame(() => {
       revealedHeadingRequests.add(revealHeading);
-      if (revealHeading.location) revealTopLevelBlock(view, revealHeading.location.block);
+      const scroll = revealHeading.navigationScroll;
+      if (scroll?.view === 'source' && editorMode !== 'preview') {
+        const viewport = view.dom.closest<HTMLElement>('[data-navigation-viewport="source"]');
+        if (viewport) viewport.scrollTop = scroll.top;
+      } else if (scroll?.view === 'preview' && previewScroll.current) {
+        previewScroll.current.scrollTop = scroll.top;
+      } else if (editorMode === 'preview') {
+        const preview = previewScroll.current;
+        const id = linkAnchorId(sourceContent, format, revealHeading.heading, revealHeading.occurrence);
+        const target = revealHeading.location ? preview?.querySelector(`.${styles.previewContent}`)?.children[revealHeading.location.block]
+          : id && preview?.querySelector(`#${CSS.escape(id)}`);
+        if (target) target.scrollIntoView({ block: 'start' });
+      } else if (revealHeading.location) revealTopLevelBlock(view, revealHeading.location.block);
       else revealLinkTargetInView(view, revealHeading.heading, revealHeading.occurrence);
     });
     return () => cancelAnimationFrame(frame);
-  }, [revealHeading]);
+  }, [revealHeading, editorMode, sourceContent, format]);
 
   // 成为聚焦的一栏时把本编辑器设为插件桥接的活动编辑器
   useEffect(() => {
@@ -1090,15 +1155,16 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
     const view = editorViewRef.current;
     const content = externalUpdate.content;
     if (!view || content === undefined) return;
-    if (serializeContent(view.state.doc, format) === content) return;
-    const doc = parseContent(content, format);
+    if (sourceFile) fileStyle.current = fileTextStyle(content);
+    if (serializeEditorContent(view.state.doc) === content) return;
+    const doc = parseContent(content, format, { legacyHtml: !sourceFile });
     view.dispatch(
       view.state.tr
         .replaceWith(0, view.state.doc.content.size, doc.content)
         .setMeta(EXTERNAL_CONTENT_META, true)
         .setMeta('addToHistory', false)
     );
-  }, [externalUpdate, format]);
+  }, [externalUpdate, format, serializeEditorContent, sourceFile]);
 
   // 打字机模式开关变化时切换插件状态（初始值已在创建插件时传入）
   useEffect(() => {
@@ -1646,10 +1712,12 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
       )}
 
       {/* Editor Content */}
-      <div className={styles.content}>
+      <div className={styles.content} data-page-preview-source={documentId}>
         {/* LaTeX 文件使用专门的编辑器 */}
         {isTexFile ? (
           <LatexEditor
+            documentId={documentId}
+            documentTitle={fileName ?? options.title}
             initialContent={initialContent}
             onChange={(content) => {
               onChangeRef.current?.(content, content);
@@ -1664,18 +1732,23 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
             {/* Main Editor */}
             <div
               className={`${styles.editorMain} ${editorMode === 'preview' ? styles.hidden : ''}`}
+              data-navigation-viewport="source"
+              data-navigation-document={documentId}
             >
               <div ref={editorContainerRef} className={styles.editorContainer} />
             </div>
 
             {/* Preview (for split/preview mode) */}
             {(editorMode === 'split' || editorMode === 'preview') && (
-              <div className={styles.preview}>
+              <div className={styles.preview} ref={previewScroll} data-navigation-viewport="preview" data-navigation-document={documentId}>
                 <DocumentPreview
                   content={sourceContent}
                   format={format}
                   title={options.title}
+                  documentId={documentId}
+                  sourceFile={sourceFile}
                   onWikiLinkClick={onWikiLinkClick}
+                  onNavigateAnchor={documentId && onNavigateAnchor ? (heading) => onNavigateAnchor(documentId, heading) : undefined}
                 />
               </div>
             )}

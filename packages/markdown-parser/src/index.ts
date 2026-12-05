@@ -16,6 +16,8 @@ export {
 export { renderHtml, escapeHtml } from './commonmark/html-renderer';
 export { normalizeUrl, normalizeLink, normalizeLinkText, isSafeUrl, domainToAscii, domainToUnicode } from './commonmark/url';
 export type { HtmlRenderOptions, ExtensionRenderContext } from './commonmark/html-renderer';
+export { parseWikiLinkInner, wikiLinkExtension, wikiEmbedExtension } from './commonmark/wiki-links';
+export type { WikiLinkParts } from './commonmark/wiki-links';
 export { collectFootnotes } from './commonmark/footnotes';
 export type { FootnoteEntry } from './commonmark/footnotes';
 export { IncrementalCommonMarkParser } from './commonmark/incremental-document';

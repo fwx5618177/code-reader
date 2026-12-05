@@ -77,7 +77,7 @@ const ItemLink: React.FC<{ item: KnowledgeItem; onSelect: (id: string) => void }
   const Icon = ITEM_TYPE_ICONS[item.type];
   const title = displayTitle(item.title) || '未命名';
   return (
-    <button type="button" className={styles.relationTitle} title={title} onClick={() => onSelect(item.id)}>
+    <button type="button" className={styles.relationTitle} title={title} data-page-preview-item={item.id} onClick={() => onSelect(item.id)}>
       <Icon size={13} />
       <span>{title}</span>
     </button>
@@ -107,10 +107,10 @@ export const InspectorRelationsTab: React.FC<InspectorRelationsTabProps> = ({
   const outgoing = useMemo(() => {
     const seen = new Set<string>();
     return linkIndex.outgoingLinks(item.id).flatMap((link) => {
-      const key = normalizeLinkTarget(link.target);
+      const key = link.canvasFile ? link.target : normalizeLinkTarget(link.target);
       if (!key || seen.has(key)) return [];
       seen.add(key);
-      return [{ ...link, resolved: linkIndex.resolve(link.target) }];
+      return [{ ...link, resolved: linkIndex.resolveReference(link, item.id) }];
     });
   }, [linkIndex, item]);
 
@@ -153,7 +153,7 @@ export const InspectorRelationsTab: React.FC<InspectorRelationsTabProps> = ({
         ) : (
           <ul className={styles.relationList}>
             {outgoing.map((link) => (
-              <li key={normalizeLinkTarget(link.target)} className={styles.relation}>
+              <li key={link.canvasFile ? link.target : normalizeLinkTarget(link.target)} className={styles.relation}>
                 {link.resolved ? (
                   <ItemLink item={link.resolved} onSelect={onSelectItem} />
                 ) : (
@@ -161,7 +161,7 @@ export const InspectorRelationsTab: React.FC<InspectorRelationsTabProps> = ({
                     <span className={styles.relationTitle} data-unresolved="true">
                       {link.alias || link.target}
                     </span>
-                    <button
+                    {!link.canvasFile && <button
                       type="button"
                       className={styles.linkButton}
                       title={`创建笔记「${link.target}」`}
@@ -169,7 +169,7 @@ export const InspectorRelationsTab: React.FC<InspectorRelationsTabProps> = ({
                     >
                       <Plus size={12} />
                       创建
-                    </button>
+                    </button>}
                   </div>
                 )}
                 {link.context && <p className={styles.relationContext}>{link.context}</p>}

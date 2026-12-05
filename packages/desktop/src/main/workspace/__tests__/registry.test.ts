@@ -4,6 +4,7 @@ import {
   DEFAULT_WORKSPACE_ID,
   DEFAULT_WORKSPACE_NAME,
   WORKSPACE_NAME_MAX_LENGTH,
+  addFolderWorkspace,
   addWorkspace,
   createDefaultRegistry,
   findWorkspace,
@@ -20,6 +21,21 @@ import {
 const USER_DATA = join('/tmp', 'app-user-data');
 const NOW = '2026-01-01T00:00:00.000Z';
 const LATER = '2026-02-01T00:00:00.000Z';
+
+describe('文件夹知识库', () => {
+  it('保留外部目录与应用数据目录的独立性，重复打开同一目录时复用已有知识库', () => {
+    const initial = createDefaultRegistry(NOW);
+    const source = join('/tmp', '我的资料');
+    const first = addFolderWorkspace(initial, source, 'a', NOW);
+    const loaded = parseRegistry(JSON.parse(JSON.stringify(first.registry)), LATER);
+    const again = addFolderWorkspace(loaded, source, 'b', LATER);
+
+    expect(again.entry).toMatchObject({ id: 'a', name: '我的资料', folderPath: source });
+    expect(again.registry.workspaces).toHaveLength(2);
+    expect(resolveDeletableRoot(USER_DATA, again.entry.id)).toBe(join(USER_DATA, 'workspaces', 'a'));
+    expect(updateWorkspace(loaded, 'a', { name: '改名', color: 'info' }).workspaces[1]?.folderPath).toBe(source);
+  });
+});
 
 function registryWith(...names: string[]): WorkspaceRegistry {
   return names.reduce(

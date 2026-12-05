@@ -1,0 +1,63 @@
+:root {
+  color-scheme: light dark;
+  font: 1rem/1.65 system-ui, sans-serif;
+  color: #1f2925;
+  background: #f9faf7;
+  --rule: #c7d0c9;
+  --muted: #4b5c53;
+  --link: #005d56;
+  --surface: #eef2ed;
+  --font-sans: system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+  --text-secondary: var(--muted);
+  --bg-secondary: var(--surface);
+  --bg-tertiary: var(--surface);
+  --spacing-1: .25em;
+  --spacing-2: .5em;
+  --spacing-3: .75em;
+  --spacing-4: 1em;
+  --radius-sm: .25rem;
+  --radius-md: .4rem;
+  --font-size-sm: .875em;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color: #e4ece7;
+    background: #151d19;
+    --rule: #45534a;
+    --muted: #aebeb5;
+    --link: #8ce3d2;
+    --surface: #202c25;
+  }
+}
+
+body { margin: 0 auto; padding: 2rem 1.25rem 5rem; max-width: 48rem; overflow-wrap: anywhere; }
+main { display: block; }
+header { border-bottom: 1px solid var(--rule); padding-bottom: .8rem; margin-bottom: 2rem; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin-block: 1.45em .55em; }
+.page-title { font-size: clamp(2rem, 6vw, 3.5rem); margin-top: 0; letter-spacing: -.03em; }
+article h1 { font-size: 1.7rem; }
+section { border-top: 1px solid var(--rule); margin-top: 3rem; }
+a { color: var(--link); text-decoration-thickness: .08em; text-underline-offset: .2em; }
+a:focus-visible { outline: .14em solid currentColor; outline-offset: .25em; }
+ul, ol { padding-inline-start: 1.5em; }
+li + li { margin-top: .3em; }
+pre, code { background: var(--surface); border-radius: .25rem; }
+code { padding: .1em .3em; }
+pre { padding: 1rem; max-width: 100%; overflow-x: auto; }
+pre code { padding: 0; }
+blockquote, .note-embed { margin-inline: 0; padding: .1rem 1rem; border-inline-start: .22rem solid var(--rule); }
+.note-embed { display: block; margin-block: 1rem; padding-block: .85rem; background: var(--surface); }
+.unavailable { color: var(--muted); }
+table { border-collapse: collapse; display: block; max-width: 100%; overflow-x: auto; }
+td, th { border: 1px solid var(--rule); padding: .35rem .65rem; text-align: start; }
+hr { border: 0; border-top: 1px solid var(--rule); }
+img, audio, video { max-width: 100%; vertical-align: middle; }
+img, video { height: auto; }
+.math-layout-table { display: inline-table; }
+.math-layout-tbody { display: table-row-group; }
+.math-layout-tr { display: table-row; }
+.math-layout-td { display: table-cell; }
+.math-hline-above > .math-layout-td { border-top: 1px solid currentColor; }
+.math-hline-below > .math-layout-td { border-bottom: 1px solid currentColor; }

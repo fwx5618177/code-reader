@@ -1,0 +1,25 @@
+{
+  "name": "@code-reader/web-clipper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "package:safari": "node scripts/build.mjs && node scripts/package-safari.mjs",
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "node --check src/protocol.js && node --check src/clip-destination.js && node --check src/clip-ai.js && node --check src/capture.js && node --check src/page-metadata.js && node --check src/popup.js && node --check src/templates.js && node --check src/clip-template.js && node --check src/clip-template-expression.js && node --check src/clip-template-filters.js && node --check src/template-settings.js && node --check src/template-ai-panel.js && node --check scripts/build.mjs && node --check scripts/package-safari.mjs && node --check test/chrome.mjs && node --check test/firefox.mjs && node --check test/safari/run.mjs",
+    "test:chrome": "node test/chrome.mjs",
+    "test:firefox": "node test/firefox.mjs",
+    "test:safari": "node test/safari/run.mjs"
+  },
+  "dependencies": {
+    "@mozilla/readability": "0.6.0",
+    "turndown": "7.2.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.2",
+    "fflate": "0.8.2",
+    "jsdom": "24.1.3",
+    "sass": "1.97.3"
+  }
+}

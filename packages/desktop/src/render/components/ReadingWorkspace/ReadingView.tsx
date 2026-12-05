@@ -29,7 +29,8 @@ import {
   Type,
 } from 'lucide-react';
 import type { UpdateKnowledgeItemInput } from '../../lib/knowledge/repository';
-import { displayTitle, useEmbedResolver } from '../../lib/links';
+import { displayTitle, openMarkdownAnchor, useLinkResolver } from '../../lib/links';
+import { BaseEmbedLayouts } from '../BaseEditor/BaseEmbedLayouts';
 import { flashElement } from '../../lib/editor/reveal-highlight';
 import {
   linkAnchorId,
@@ -64,8 +65,8 @@ import {
 } from '../../lib/reading';
 import { generateUUID } from '../../lib/utils/id';
 import { isWritingDocument } from '../../lib/documents/constants';
-import { bookProgress, EPUB_TARGET_ATTR } from '../../lib/reading/epub';
-import { extractPageTexts } from '../../lib/reading/pdf';
+import { bookProgress, EPUB_TARGET_ATTR } from '@code-reader/reading-formats/epub';
+import { extractPageTexts } from '@code-reader/reading-formats/pdf-navigation';
 import { findPageContaining, findTextBlock, plainTextOfSourceLine } from '../../lib/reading/text-locate';
 import { registerFlush } from '../../services/flushRegistry';
 import type { KnowledgeItem } from '../../types/knowledge';
@@ -91,6 +92,7 @@ import { openExternal } from './system';
 import { isEpubChapterView, useEpubReader, type EpubScrollTarget } from './useEpubReader';
 import { usePdfOcr } from './usePdfOcr';
 import { usePdfReader } from './usePdfReader';
+import { usePluginReader } from './usePluginReader';
 import styles from './ReadingView.module.scss';
 
 /** 新建摘录笔记的输入 */
@@ -112,6 +114,7 @@ export interface ReadingViewProps {
   onOpenInWriting?: (itemId: string) => void;
   /** 点击正文中的 [[双向链接]] */
   onWikiLinkClick?: (target: string) => void;
+  onNavigateAnchor?: (documentId: string, heading: string) => void;
   /**
    * 通过 [[文档#标题]] / [[文档#^块]] 打开时要定位的标题（occurrence 为同名标题序号）或 ^块 ID；
    * 带 location.text 时（全局精确查找的命中）按文字定位正文或 PDF 页面。每个请求对象只定位一次
@@ -188,6 +191,7 @@ const ReadingDocument: React.FC<ReadingDocumentProps> = ({
   onCreateExcerpt,
   onOpenInWriting,
   onWikiLinkClick,
+  onNavigateAnchor,
   revealTarget,
   navPanel,
   navTarget,
@@ -228,16 +232,30 @@ const ReadingDocument: React.FC<ReadingDocumentProps> = ({
 
   // ---------- 正文 ----------
 
-  const resolveEmbed = useEmbedResolver(item.content);
+  const { reader: pluginReader, state: pluginReaderState } = usePluginReader(item);
+  const pluginSource = pluginReaderState && 'source' in pluginReaderState ? pluginReaderState.source : undefined;
+  const pluginReaderError = pluginReaderState && 'error' in pluginReaderState ? pluginReaderState.error : undefined;
+  const pluginSourceRef = useLatestRef(pluginSource);
+  const resolver = useLinkResolver(item.id);
+  const resolveEmbed = item.content?.includes('![') ? resolver?.resolveEmbed : undefined;
+  const resolveInlineBase = resolveEmbed || /base/iu.test(item.content ?? '') ? resolver?.resolveInlineBase : undefined;
   const previousRenderedRef = useRef<RenderedDocument | null>(null);
   const markdownRendered = useMemo(() => {
-    const article = resolveArticle(item);
+    const article = pluginReader ? pluginSource : resolveArticle(item);
     if (!article) return null;
-    const next = renderContentToHtml(article.content, article.format, { resolveEmbed, title: item.title });
+    let next: RenderedDocument;
+    if (pluginReader && article.format === 'plain') {
+      const pre = document.createElement('pre');
+      pre.textContent = article.content;
+      next = { html: pre.outerHTML, headings: [] };
+    } else {
+      next = renderContentToHtml(article.content, article.format, pluginReader ? { legacyHtml: false, title: item.title }
+        : { resolveEmbed, resolveInlineBase, title: item.title });
+    }
     // 条目列表更新（如阅读进度写回）会生成新的解析器；结果不变时沿用旧对象，避免重写正文
     const previous = previousRenderedRef.current;
-    return previous && previous.html === next.html ? previous : next;
-  }, [item.type, item.title, item.content, resolveEmbed]);
+    return previous && previous.html === next.html && !next.baseLayouts && !previous.baseLayouts ? previous : next;
+  }, [item.type, item.title, item.content, pluginReader, pluginSource, resolveEmbed, resolveInlineBase]);
   previousRenderedRef.current = markdownRendered;
 
   const attachmentKind = resolveAttachmentKind(item);
@@ -252,6 +270,7 @@ const ReadingDocument: React.FC<ReadingDocumentProps> = ({
   // 扫描页识别结果追加到条目正文（PDF 的正文只用于全文检索）
   const ocr = usePdfOcr({
     itemId: item.id,
+    fileRevision: item.fileRevision,
     document: pdf.file.document ?? undefined,
     getContent: () => itemRef.current.content ?? '',
     saveContent: (content) => onUpdateItemRef.current(itemRef.current.id, { content }),
@@ -317,14 +336,28 @@ const ReadingDocument: React.FC<ReadingDocumentProps> = ({
   useEffect(() => {
     const articleEl = articleRef.current;
     if (!articleEl || !markdownRendered || !revealTarget || revealedRequests.has(revealTarget)) return;
+    if (revealTarget.navigationScroll?.view === 'reading' && scrollerRef.current) {
+      scrollerRef.current.scrollTop = revealTarget.navigationScroll.top;
+      revealedRequests.add(revealTarget);
+      return;
+    }
     if (revealTarget.location?.text !== undefined) return;
     revealedRequests.add(revealTarget);
-    const article = resolveArticle(itemRef.current);
+    const article = pluginSourceRef.current ?? resolveArticle(itemRef.current);
     const id = article && linkAnchorId(article.content, article.format, revealTarget.heading, revealTarget.occurrence);
     if (id) revealAnchor(articleEl, id);
-  }, [markdownRendered, revealTarget, itemRef]);
+  }, [markdownRendered, revealTarget, itemRef, pluginSourceRef]);
 
   const pdfDocument = pdf.file.document;
+  useEffect(() => {
+    if (!pdfDocument || !revealTarget || revealedRequests.has(revealTarget)) return;
+    const page = Number(/^page=(\d+)$/.exec(revealTarget.heading)?.[1]);
+    if (!Number.isSafeInteger(page) || page < 1 || page > pdfDocument.pdf.numPages) return;
+    const reader = pdfReaderRef.current;
+    if (!reader) return;
+    revealedRequests.add(revealTarget);
+    reader.scrollToPage(page);
+  }, [pdfDocument, pdfReaderRef, revealTarget]);
   useEffect(() => {
     const text = revealTarget?.location?.text;
     if (!revealTarget || text === undefined || revealedRequests.has(revealTarget)) return;
@@ -546,7 +579,7 @@ const ReadingDocument: React.FC<ReadingDocumentProps> = ({
         content: buildExcerptMarkdown({
           quote,
           note: trimmedNote,
-          source: { title: current.title, sourceUrl: current.sourceUrl },
+          source: { title: current.title, relativeFilePath: current.relativeFilePath, sourceUrl: current.sourceUrl },
           pages: segmentPageRange(segments),
         }),
         sourceItemId: current.id,
@@ -636,16 +669,17 @@ const ReadingDocument: React.FC<ReadingDocumentProps> = ({
         return;
       }
       if (anchor.hasAttribute('data-wiki-target')) {
-        const article = resolveArticle(itemRef.current);
+        const article = pluginSourceRef.current ?? resolveArticle(itemRef.current);
         const click = wikiLinkClickTarget(anchor, article?.content ?? '', article?.format ?? 'markdown');
         if (click.kind === 'open') onWikiLinkClick?.(click.ref);
+        else if (click.id && anchor.dataset.wikiHeading && onNavigateAnchor) onNavigateAnchor(itemRef.current.id, anchor.dataset.wikiHeading);
         else if (click.id && articleRef.current) revealAnchor(articleRef.current, click.id);
         return;
       }
       const href = anchor.getAttribute('href') ?? '';
-      if (/^(https?:|mailto:)/i.test(href)) openExternal(href);
+      if (!openMarkdownAnchor(anchor, resolver) && /^(https?:|mailto:)/i.test(href)) openExternal(href);
     },
-    [onWikiLinkClick, itemRef, epubRef]
+    [onWikiLinkClick, onNavigateAnchor, itemRef, epubRef, pluginSourceRef, resolver]
   );
 
   // ---------- 渲染 ----------
@@ -802,7 +836,8 @@ const ReadingDocument: React.FC<ReadingDocumentProps> = ({
       </header>
 
       <div className={styles.body}>
-        <div className={styles.scroller} ref={scrollerRef} onScroll={handleScroll}>
+        <div className={styles.scroller} ref={scrollerRef} onScroll={handleScroll}
+          data-navigation-viewport="reading" data-navigation-document={item.id}>
           <div
             ref={contentRef}
             className={styles.page}
@@ -836,7 +871,7 @@ const ReadingDocument: React.FC<ReadingDocumentProps> = ({
                 ocr={ocr}
               />
             ) : (
-              attachmentKind &&
+              (!pluginReader || pluginReaderError) && attachmentKind &&
               attachmentKind !== 'epub' &&
               item.filePath && (
                 <ReadingAttachment
@@ -854,14 +889,18 @@ const ReadingDocument: React.FC<ReadingDocumentProps> = ({
               </CollapsibleSection>
             )}
 
-            {rendered ? (
+            {pluginReader && !pluginReaderState && <div className={styles.mediaLoading} role="status">正在读取{pluginReader.name}…</div>}
+            {pluginReaderError && <p className={styles.noContent} role="alert">{pluginReaderError}</p>}
+            {rendered ? (<>
               <div
                 ref={articleRef}
                 className={styles.article}
+                data-page-preview-source={item.id}
                 onClick={handleArticleClick}
                 onMouseUp={handleSelectionEnd}
               />
-            ) : attachmentKind === 'epub' ? (
+              {rendered.baseLayouts && <BaseEmbedLayouts container={articleRef} rendered={rendered} onOpen={onWikiLinkClick} />}
+            </>) : attachmentKind === 'epub' ? (
               <div className={epub.error ? styles.noContent : styles.mediaLoading}>
                 {epub.error ? '无法打开 EPUB，文件可能已损坏或被移动' : '正在打开 EPUB…'}
               </div>

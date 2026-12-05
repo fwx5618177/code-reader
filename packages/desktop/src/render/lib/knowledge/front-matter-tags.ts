@@ -7,6 +7,7 @@
 // ================================
 
 import { flushAll } from '../../services/flushRegistry';
+import { databaseService } from '../../services/database';
 import { agentActivity } from '../agent/agentStore';
 import { getEditorManager } from '../core';
 import {
@@ -45,6 +46,21 @@ export async function syncTagsFromFrontMatter(itemId: string, content: string): 
   return changed;
 }
 
+/** 文件夹初次载入和外部修改复用正常保存时的标签同步规则。 */
+export async function syncFolderNoteProperties(itemIds?: readonly string[]): Promise<void> {
+  if (itemIds?.length === 0) return;
+  const filter = itemIds ? `AND k.id IN (${itemIds.map(() => '?').join(', ')})` : '';
+  const rows = await databaseService.all<{ id: string; content: string }>(
+    `SELECT k.id, COALESCE(k.content, '') AS content FROM knowledge_items k
+     JOIN vault_documents v ON v.item_id = k.id
+     WHERE k.is_deleted = 0 ${filter}
+       AND (k.content LIKE '---%' OR (substr(k.content, 1, 1) = char(65279) AND substr(k.content, 2, 3) = '---')
+         OR (json_valid(k.metadata) AND json_extract(k.metadata, '$.yamlTags') IS NOT NULL))`,
+    itemIds ? [...itemIds] : undefined
+  );
+  for (const row of rows) await syncTagsFromFrontMatter(row.id, row.content);
+}
+
 /**
  * 条目标签在界面上改动后写回笔记的 YAML（只改写了 tags 键的笔记）：
  * 打开中的文档改编辑模型（各栏同步显示，随自动保存写入），其余直接写数据库
@@ -63,6 +79,7 @@ export async function writeTagsToFrontMatter(itemIds: readonly string[]): Promis
     const next = setFrontMatterTags(content, await knowledgeRepository.itemTagNames(item.id));
     if (next !== content) {
       if (live) live.model.updateContent(next);
+      else if (item.relativeFilePath) await knowledgeRepository.update(item.id, { content: next }, content);
       else await knowledgeRepository.update(item.id, { content: next });
     }
     await knowledgeRepository.patchMetadata(item.id, { [YAML_TAGS_METADATA_KEY]: documentProperties(next).tags });

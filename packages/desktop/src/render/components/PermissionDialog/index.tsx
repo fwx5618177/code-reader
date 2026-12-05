@@ -5,7 +5,7 @@
 
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Database, Edit3, Eye, Layout, ListTree, MessageSquare, Shield, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, BookOpen, Database, Edit3, Eye, Layout, LayoutGrid, ListTree, MessageSquare, Shield, ShieldAlert, X } from 'lucide-react';
 import {
   PERMISSION_CATEGORY_NAMES,
   PERMISSION_INFO,
@@ -28,6 +28,8 @@ const PERMISSION_ICONS: Record<Permission, React.ReactNode> = {
   'ui:dialog': <Layout size={16} />,
   'ui:statusbar': <Layout size={16} />,
   'ui:view': <ListTree size={16} />,
+  'ui:base-layout': <LayoutGrid size={16} />,
+  'ui:file-reader': <BookOpen size={16} />,
   storage: <Database size={16} />,
 };
 

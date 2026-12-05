@@ -6,6 +6,7 @@
 
 import { EditorModel, createEditorModel } from './editor-model';
 import { EditorModelConfig } from './types';
+import { FILE_CONFLICT_COPY_SAVED } from '../../../../shared/document-write';
 import {
   SaveEngine,
   SaveEngineConfig,
@@ -396,7 +397,8 @@ export class DocumentEditorManager {
     const instances = [...this.instances.values()].filter((instance) => !instance.isDestroyed);
     const results = await Promise.all(instances.map((instance) => instance.saveEngine.flush()));
     const failures = results.flatMap((result, index) =>
-      result && !result.success ? [`${instances[index].documentId}: ${result.error}`] : []
+      result && !result.success && !result.error?.includes(FILE_CONFLICT_COPY_SAVED)
+        ? [`${instances[index].documentId}: ${result.error}`] : []
     );
     if (failures.length > 0) {
       throw new Error(`文档保存失败 - ${failures.join('; ')}`);

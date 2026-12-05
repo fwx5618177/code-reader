@@ -171,6 +171,8 @@ class WorkerPlugin implements Plugin {
         return context.editor.getContent();
       case 'editor.getSelection':
         return context.editor.getSelection();
+      case 'editor.getMarkdownSelection':
+        return context.editor.getMarkdownSelection();
       case 'editor.getCursorPosition':
         return context.editor.getCursorPosition();
       case 'editor.getLanguage':
@@ -181,6 +183,8 @@ class WorkerPlugin implements Plugin {
         return context.editor.replaceSelection(first);
       case 'editor.insertText':
         return context.editor.insertText(first);
+      case 'editor.insertMarkdown':
+        return context.editor.insertMarkdown(first);
       case 'editor.setCursorPosition':
         return context.editor.setCursorPosition(first, second);
       case 'editor.subscribeChange':

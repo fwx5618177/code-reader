@@ -4,13 +4,16 @@
 // ================================
 
 import { isLaTeXDocument } from '@code-reader/format-parser';
+import { DOCUMENT_EXTENSIONS, isStructuredFile, keepStructuredFileType } from '@code-reader/reading-formats/document-extensions';
+import { EMPTY_CANVAS } from '@code-reader/vault-views/canvas-document';
+import { EMPTY_BASE } from '@code-reader/vault-views/base-query';
 
 // ================================
 // 类型定义
 // ================================
 
 /** 文档类型 ID */
-export type DocumentTypeId = 'markdown' | 'latex' | 'plain';
+export type DocumentTypeId = 'markdown' | 'latex' | 'plain' | 'canvas' | 'base';
 
 /** 文件类型配置 */
 export interface FileTypeConfig {
@@ -57,7 +60,7 @@ export const MARKDOWN_TYPE: FileTypeConfig = {
   id: 'markdown',
   name: 'Markdown',
   description: 'Markdown 文档，支持富文本和代码高亮',
-  extensions: ['.md', '.markdown', '.mdown', '.mkd'],
+  extensions: DOCUMENT_EXTENSIONS.markdown,
   defaultExtension: '.md',
   icon: 'FileText',
   mimeType: 'text/markdown',
@@ -74,7 +77,7 @@ export const LATEX_TYPE: FileTypeConfig = {
   id: 'latex',
   name: 'LaTeX',
   description: 'LaTeX 文档，支持数学公式和学术排版',
-  extensions: ['.tex', '.latex', '.ltx'],
+  extensions: DOCUMENT_EXTENSIONS.latex,
   defaultExtension: '.tex',
   icon: 'FileCode',
   mimeType: 'application/x-latex',
@@ -110,7 +113,7 @@ export const PLAIN_TEXT_TYPE: FileTypeConfig = {
   id: 'plain',
   name: '纯文本',
   description: '纯文本文件',
-  extensions: ['.txt', '.text'],
+  extensions: DOCUMENT_EXTENSIONS.plain,
   defaultExtension: '.txt',
   icon: 'File',
   mimeType: 'text/plain',
@@ -126,6 +129,36 @@ export const PLAIN_TEXT_TYPE: FileTypeConfig = {
 export const BUILTIN_FILE_TYPES: FileTypeConfig[] = [
   MARKDOWN_TYPE,
   LATEX_TYPE,
+  {
+    id: 'canvas',
+    name: '画布',
+    description: '用卡片和连线组织笔记、资料与想法',
+    extensions: DOCUMENT_EXTENSIONS.canvas,
+    defaultExtension: '.canvas',
+    icon: 'LayoutGrid',
+    mimeType: 'application/json',
+    supportsMath: false,
+    supportsCodeBlocks: false,
+    supportsRichText: false,
+    defaultTemplate: EMPTY_CANVAS,
+    syntaxLanguage: 'json',
+    priority: 80,
+  },
+  {
+    id: 'base',
+    name: 'Base 属性视图',
+    description: '用筛选、排序和公式整理笔记属性',
+    extensions: DOCUMENT_EXTENSIONS.base,
+    defaultExtension: '.base',
+    icon: 'Table2',
+    mimeType: 'application/yaml',
+    supportsMath: false,
+    supportsCodeBlocks: false,
+    supportsRichText: false,
+    defaultTemplate: EMPTY_BASE,
+    syntaxLanguage: 'yaml',
+    priority: 70,
+  },
   PLAIN_TEXT_TYPE,
 ];
 
@@ -334,6 +367,7 @@ export function getFileTypeId(filename: string): DocumentTypeId {
  * 原标题有扩展名而新标题没有（末尾 5 个字符内没有点）时，去掉末尾的点并补回原扩展名
  */
 export function keepFileExtension(currentTitle: string, newTitle: string): string {
+  if (isStructuredFile(currentTitle) || isStructuredFile(newTitle)) return keepStructuredFileType(currentTitle, newTitle);
   const lastDot = currentTitle.lastIndexOf('.');
   const originalExtension = lastDot !== -1 ? currentTitle.slice(lastDot) : '';
   const newLastDot = newTitle.lastIndexOf('.');

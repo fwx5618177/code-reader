@@ -16,8 +16,10 @@ export interface EditorInstance {
   getContent(): string;
   setContent(content: string): void;
   getSelection(): string;
+  getMarkdownSelection?(): string;
   replaceSelection(text: string): void;
   insertText(text: string): void;
+  insertMarkdown?(markdown: string): void;
   getCursorPosition(): { line: number; column: number };
   setCursorPosition(line: number, column: number): void;
   focus(): void;
@@ -104,8 +106,18 @@ class EditorBridge {
       getContent: () => active().getContent(),
       setContent: (content) => active().setContent(content),
       getSelection: () => active().getSelection(),
+      getMarkdownSelection: () => {
+        const editor = this.getEditor();
+        if (editor?.language !== 'markdown' || !editor.getMarkdownSelection) throw new Error('需要活动的 Markdown 编辑器');
+        return editor.getMarkdownSelection();
+      },
       replaceSelection: (text) => active().replaceSelection(text),
       insertText: (text) => active().insertText(text),
+      insertMarkdown: (markdown) => {
+        const editor = this.getEditor();
+        if (editor?.language !== 'markdown' || !editor.insertMarkdown) throw new Error('需要活动的 Markdown 编辑器');
+        editor.insertMarkdown(markdown);
+      },
       getCursorPosition: () => active().getCursorPosition(),
       setCursorPosition: (line, column) => active().setCursorPosition(line, column),
       getLanguage: () => active().language,

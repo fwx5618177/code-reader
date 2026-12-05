@@ -1,5 +1,5 @@
 // ================================
-// 删除条目测试：先销毁托管编辑实例再软删除，之后清理该条目的文字识别缓存；清理失败不影响删除
+// 删除条目测试：删除成功后关闭编辑实例并清理 OCR；磁盘拒绝删除时保留编辑中的草稿
 // ================================
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,20 +28,21 @@ describe('removeKnowledgeItem', () => {
     vi.restoreAllMocks();
   });
 
-  it('先销毁编辑实例（取消排队的自动保存），再软删除并清理识别缓存', async () => {
+  it('删除成功后关闭编辑实例并清理识别缓存', async () => {
     await removeKnowledgeItem('item-1');
 
     expect(forceDestroy).toHaveBeenCalledWith('item-1');
-    expect(forceDestroy.mock.invocationCallOrder[0]).toBeLessThan(remove.mock.invocationCallOrder[0]);
+    expect(remove.mock.invocationCallOrder[0]).toBeLessThan(forceDestroy.mock.invocationCallOrder[0]);
     expect(remove).toHaveBeenCalledWith('item-1');
     expect(removeResults).toHaveBeenCalledWith('item-1');
     expect(remove.mock.invocationCallOrder[0]).toBeLessThan(removeResults.mock.invocationCallOrder[0]);
   });
 
-  it('删除失败时不清理缓存，错误交给调用方', async () => {
+  it('删除失败时保留编辑实例与缓存，错误交给调用方', async () => {
     remove.mockRejectedValue(new Error('数据库不可用'));
 
     await expect(removeKnowledgeItem('item-1')).rejects.toThrow('数据库不可用');
+    expect(forceDestroy).not.toHaveBeenCalled();
     expect(removeResults).not.toHaveBeenCalled();
   });
 

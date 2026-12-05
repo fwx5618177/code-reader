@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ImportFileEntry } from '../../../types/electron';
 import type { KnowledgeItem, Tag } from '../../../types/knowledge';
-import { frontmatterList, splitFrontmatter } from '../frontmatter';
+import { frontmatterList, splitFrontmatter } from '@code-reader/vault-views/markdown-frontmatter';
 import { rewriteLinks } from '../link-rewrite';
 import { inlineTags, parseObsidianVault } from '../obsidian';
 import { csvToMarkdownTable, parseCsv, parseNotionExport, stripNotionId } from '../notion';
@@ -51,6 +51,7 @@ describe('parseObsidianVault', () => {
     binary('附件2/截图.png'),
     text('.obsidian/app.json', '{}'),
     text('画布.canvas', '{}'),
+    text('参数.json', '{}'),
   ].filter((file) => !file.path.startsWith('.'));
   const plan = parseObsidianVault(files);
 
@@ -59,11 +60,13 @@ describe('parseObsidianVault', () => {
     expect(note.folderPath).toEqual(['日记']);
     expect(note.tags).toEqual(['工作', '复盘', '项目/A']);
     expect(note.createdAt).toBe(new Date('2026-01-02').toISOString());
-    expect(note.metadata).toEqual({ frontmatter: { author: 'me' } });
+    expect(note.metadata).toEqual({ yamlTags: ['工作'] });
+    expect(note.content).toContain('author: me');
     expect(plan.entries.filter((entry) => entry.file).map((entry) => entry.title).sort()).toEqual(
       ['cover 1.png', '截图 (2).png', '截图.png'].sort()
     );
-    expect(plan.warnings[0]).toContain('.canvas');
+    expect(byTitle(plan, '画布.canvas')).toMatchObject({ type: 'note', content: '{}' });
+    expect(plan.warnings[0]).toContain('.json');
   });
 
   it('链接改写为最终标题：路径式 wiki 链接、相对路径与 URL 编码', () => {
@@ -75,6 +78,29 @@ describe('parseObsidianVault', () => {
 
   it('行内标签跳过代码与纯数字', () => {
     expect(inlineTags('a #x `#y`\n```\n#z\n```\n#1 #b/c-')).toEqual(['x', 'b/c']);
+  });
+
+  it('把原始 YAML 留在 Markdown 文件头，只改写正文里的路径链接', () => {
+    const header = '---\naliases: [旧标题]\n# 原笔记属性\nextra:\n  description: |\n    ---\n    [[资料/来源]]\n...\n';
+    const result = parseObsidianVault([
+      text('笔记.md', `${header}\n见 [[资料/来源]]\n`),
+      text('资料/来源.md', '来源正文'),
+    ]);
+    expect(byTitle(result, '笔记.md').content).toBe(`${header}\n见 [[来源]]\n`);
+  });
+
+  it('相对路径在同名文件中选对目标，保留 Markdown 链接的标题和块片段', () => {
+    const result = parseObsidianVault([
+      text('A/来源.md', 'A'),
+      text('B/来源.md', 'B'),
+      text('A/笔记.md', '见 [[../B/来源#^编号]]、[标题](../B/来源.md#第二%20节)、[残留](../C/来源.md)'),
+    ]);
+    expect(byTitle(result, '笔记.md').content).toBe('见 [[来源 (2)#^编号]]、[[来源 (2)#第二 节|标题]]、[残留](../C/来源.md)');
+  });
+
+  it('将导出的 .tex 作为可编辑的文档重新导入', () => {
+    const result = parseObsidianVault([text('论文/主文.tex', '\\section{引言}\n')]);
+    expect(byTitle(result, '主文.tex')).toMatchObject({ type: 'note', content: '\\section{引言}\n', folderPath: ['论文'] });
   });
 });
 

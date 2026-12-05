@@ -5,16 +5,28 @@
 // ================================
 
 import { getEditorManager } from '../core';
-import { documentService } from '../documents';
+import { documentService, getWritingIntegration } from '../documents';
 import { notifyKnowledgeChanged } from '../knowledge/changes';
 
-export async function refreshAfterSync(itemIds: readonly string[]): Promise<void> {
+export async function refreshAfterSync(itemIds: readonly string[], beforeRemoved?: (id: string) => Promise<void>): Promise<void> {
   const manager = getEditorManager();
+  const index = itemIds.length ? await getWritingIntegration().catch((error: unknown) => {
+    console.warn('[Sync] 无法连接写作索引:', error);
+    return null;
+  }) : null;
   for (const id of itemIds) {
-    if (!manager.has(id)) continue;
     const document = await documentService.getDocument(id);
-    if (document) manager.reloadFromStorage(id, document.title, document.content);
-    else manager.forceDestroy(id);
+    if (manager.has(id)) {
+      if (document) {
+        if (!manager.reloadFromStorage(id, document.title, document.content)) continue;
+      } else {
+        await beforeRemoved?.(id);
+        manager.forceDestroy(id);
+      }
+    }
+    // 即使文档没有编辑实例，写作索引中也可能保留它的旧标题。
+    const update = document ? index?.updateDocumentIndex(document) : index?.removeDocumentFromIndex(id);
+    await update?.catch((error: unknown) => console.warn('[Sync] 刷新写作索引失败:', error));
   }
   notifyKnowledgeChanged();
 }

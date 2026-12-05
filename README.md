@@ -1,37 +1,46 @@
 # Code Reader
 
-个人知识库 + 写作编辑器：随手收集想法、录音、网页与文件，由 AI 整理；用 Typora 式所见即所得的 Markdown 和实时渲染的 LaTeX 写长文；在应用里阅读网页、PDF、EPUB 并摘录。所有数据只保存在本机。
+Code Reader 是本地优先的个人知识库、写作编辑器和工作台。可以收集网页、录音和文件，用 AI 辅助整理，以 Markdown 或 LaTeX 写作，并阅读和摘录网页、PDF 与 EPUB。文件夹知识库可使用可选加密的跨设备同步。
 
-## 从这里开始
+## 1. 工作台
 
-**第一次使用，请读 [使用指南 · 第 1 节「从这里开始」](docs/USER_GUIDE.md#1-从这里开始)**：安装与启动、认识界面、跟着做一遍，以及“我想做某件事该看哪一节”。应用里随时按 **F1**（或点左侧竖排按钮最下方的书本图标、菜单栏 **帮助 → 使用指南**）也能打开同一份指南。
+| 模式 | 主要用途 |
+| --- | --- |
+| 知识库（⌘1） | 快速记录文字、录音、图片、文件和网址。可用标签、文件夹、搜索和双向链接组织内容，并让 AI 辅助转写、摘要和问答。 |
+| 写作（⌘2） | 编辑 Markdown、LaTeX 和纯文本。支持表格、代码块、公式、分栏和版本历史。 |
+| 阅读（⌘3） | 阅读网页、PDF 和 EPUB，将高亮与摘录保存到知识库并保留来源。 |
 
-**下载安装包**：到 [Releases 页](https://github.com/fwx5618177/code-reader/releases) 下载 macOS Apple 芯片版（`Code-Reader-<版本>-mac-arm64.dmg`）。安装包未经 Apple 公证，第一次打开需要在“应用程序”里右键 → **打开**。其他平台暂时请从源码运行。
+## 2. 安装与启动
 
-从源码运行（需要 Git 与 Node.js 22）：
+### 2.1 桌面端
+
+桌面发行流程支持 Apple 芯片和 Intel 版 macOS、Windows x64 及 Linux x64。按平台和架构选择安装包。应用内按 **F1** 可打开使用指南。 [下载发布版本](https://github.com/fwx5618177/code-reader/releases) · [安装说明](docs/01-USER_GUIDE.md#11-安装与启动)
+
+### 2.2 移动端
+
+iOS 和 Android 提供本地文件夹知识库。可以编辑笔记、阅读附件，并从系统分享菜单收集内容。 [使用与构建说明](packages/mobile/README.md)
+
+### 2.3 从源码启动桌面端
+
+需要 Git、Node.js 22 和仓库指定的 pnpm 版本。安装依赖时，桌面包会重建 Electron 使用的 SQLite 原生模块。
 
 ```bash
 git clone https://github.com/fwx5618177/code-reader.git
 cd code-reader
-corepack enable        # 启用仓库指定的 pnpm 版本
+corepack enable
 pnpm install
-pnpm build:libs        # 构建内部子包
-pnpm start:desktop     # 构建并启动应用
+pnpm build:libs
+pnpm --filter @code-reader/desktop run start
 ```
 
-## 三种模式
+开发模式、包级命令和打包步骤见文档中心。 [开发命令](docs/00-README.md#3-开发命令)
 
-| 模式 | 用来做什么 |
-|------|-----------|
-| 知识库（⌘1） | 收集一切：想法、录音、截图、文件、网页。AI 自动转写、写摘要、打标签、找关联，支持问答 |
-| 写作（⌘2） | Markdown 笔记（输入即渲染、`[[ ]]` 双向链接、公式、表格）与 LaTeX 论文（源码 + 实时渲染） |
-| 阅读（⌘3） | 网页剪藏、PDF、EPUB 的阅读、高亮与摘录 |
+## 3. 文档
 
-## 文档
+1. [使用指南](docs/01-USER_GUIDE.md)
+2. [产品范围与路线图](docs/02-PRODUCT.md)
+3. [技术架构](docs/03-ARCHITECTURE.md)
+4. [Markdown 解析](docs/04-MARKDOWN_PARSER.md)
+5. [移动端说明](packages/mobile/README.md)
 
-| 文档 | 给谁看 |
-|------|--------|
-| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | 使用者：全部功能的用法、支持的文件格式、快捷键、常见问题、插件、导入导出与同步 |
-| [docs/README.md](docs/README.md) | 开发者：仓库结构、常用命令、持续集成与发布 |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 开发者：技术架构与关键问题的根因记录 |
-| [docs/PRODUCT.md](docs/PRODUCT.md) | 产品定位与路线图 |
+仓库结构、模块入口和发布流程见 [文档中心](docs/00-README.md)。

@@ -1,0 +1,22 @@
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.actions button, .actions select {
+  font: inherit;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: 5px;
+  padding: 3px 7px;
+}
+.actions button:enabled { cursor: pointer; }
+.actions button:disabled { opacity: .58; }
+.status {
+  margin: 3px 8px;
+  padding: 6px;
+  color: var(--text-secondary);
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+.status p { margin: 4px 0; }
+.status ul { margin: 4px 0; }
+:global(.latex-bibliography) { margin-block: 1.2em; }
+:global(.latex-bibliography) li { margin-block: .35em; }

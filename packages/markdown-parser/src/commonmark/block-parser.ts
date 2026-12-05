@@ -293,7 +293,7 @@ export class BlockParser {
   /** 可能开始特殊块的行首字符（含块级扩展的触发字符） */
   private readonly maybeSpecial: RegExp;
 
-  constructor(private readonly options: ResolvedOptions) {
+  constructor(private readonly options: ResolvedOptions, private readonly linkDestinations = false) {
     const triggers = options.blockExtensions.map((extension) => extension.trigger.replace(/[\\\]^-]/g, '\\$&')).join('');
     this.maybeSpecial = triggers ? new RegExp(`^[#\`~*+_=<>0-9-[|:${triggers}]`) : MAYBE_SPECIAL;
   }
@@ -1032,11 +1032,21 @@ export class BlockParser {
   private consumeReferenceDefinitions(paragraph: Block): boolean {
     let found = false;
     while (paragraph.content.startsWith('[')) {
-      this.referenceParser ??= new InlineParser(this.options);
+      this.referenceParser ??= new InlineParser(this.options, {}, this.linkDestinations);
       const definition = this.referenceParser.parseReference(paragraph.content);
       if (!definition) break;
       if (!this.references.has(definition.label)) {
-        this.references.set(definition.label, { url: definition.url, title: definition.title });
+        const { url, title, destination } = definition;
+        const reference: LinkReference = { url, title };
+        if (destination) {
+          const lines = paragraph.content.slice(0, destination.start).split('\n');
+          const lineStart = paragraph.sources[lines.length - 1];
+          if (lineStart !== undefined) {
+            const start = lineStart + lines[lines.length - 1]!.length;
+            reference.destination = { start, end: start + destination.end - destination.start };
+          }
+        }
+        this.references.set(definition.label, reference);
       }
       this.definitionLines.push(paragraph.startLine);
       const consumedLines = paragraph.content.slice(0, definition.length).split('\n').length - 1;
@@ -1128,7 +1138,7 @@ export class BlockParser {
       references: this.references,
       footnotes: this.footnoteLabels,
       abbreviations: this.abbreviations,
-    });
+    }, this.linkDestinations);
 
     const position = (block: Block): Position => {
       const startLine = block.startLine;

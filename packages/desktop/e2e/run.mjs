@@ -28,6 +28,8 @@ const NOTES = [
   { id: 'e2e-multiline', title: '多行标签笔记', content: '---\ntags: [多行甲,\n  多行乙]\ntitle: x\n---\n\n正文\n' },
   { id: 'e2e-html', title: '旧版笔记', content: '<p>旧版独有词 <strong>HTML</strong> 正文</p>' },
   { id: 'e2e-ai', title: 'AI 标签笔记', content: '---\ntags: [手写]\n---\n\n关于向量数据库的笔记。\n', tags: ['手写'] },
+  { id: 'e2e-stale', title: '并发属性修改.md', content: '---\nprogress: 1\n---\n\n本地正文。\n' },
+  { id: 'e2e-catalog', title: '精选模板验收', content: '# 精选模板验收\n\n**本机模板见证**\n\n- 复用清单\n' },
 ];
 
 async function seed(app) {
@@ -140,6 +142,93 @@ const scenarios = [
       await waitFor(() => app.exists('button'), { message: '界面没有渲染' });
       const fatal = app.errors.filter((error) => /TypeError|ReferenceError|is not a function/.test(error));
       if (fatal.length) throw new Error(fatal.join('\n'));
+    },
+  },
+  {
+    name: '精选插件目录：搜索、安装、授权、插入并保存模板',
+    async run(app) {
+      const plugin = 'code-reader-note-templates';
+      const settings = '[class*=settingsPanelOverlay]';
+      const cards = `${settings} article[aria-label="笔记模板"]`;
+      const toggle = `${cards} input[aria-label="启用 笔记模板"]`;
+      const marketSearch = 'input[aria-label="搜索插件"]';
+      // 精选资源属于应用包，即使选了严格的第三方签名策略也可安装。
+      await app.invoke('plugins:setPolicy', 'require');
+      let registryRequests = 0;
+      const registry = createServer((_request, response) => {
+        // 添加来源时返回有效索引，后续挂起，让实际安装验证精选目录不等第三方市场。
+        if (++registryRequests === 1) response.end(JSON.stringify({ format: 1, name: '暂未响应的测试市场', plugins: [] }));
+      });
+      await new Promise((done) => registry.listen(0, '127.0.0.1', done));
+      const registryUrl = `http://127.0.0.1:${registry.address().port}/registry.json`;
+      try {
+        await app.invoke('plugins:marketAddRegistry', registryUrl);
+        await app.press(',', { modifiers: MOD });
+        await waitFor(() => app.exists(settings));
+        await app.click(`${settings} [class*=sidebarTab]`, { text: '插件' });
+        await app.click(`${settings} [role=tab]`, { text: '市场' });
+        await waitFor(() => registryRequests > 1);
+        await waitFor(() => app.call((input) => document.querySelector(input)?.checkVisibility(), marketSearch));
+        await app.call((selector) => document.querySelector(selector).focus(), marketSearch);
+        await app.type(plugin);
+        await waitFor(() => app.call(() => document.body.innerText.includes('Code Reader 精选')), { timeout: 4000 });
+        await app.click(`${settings} button`, { text: '安装' });
+        await waitFor(() => app.call((selector) => [...document.querySelectorAll(`${selector} button`)]
+          .some((button) => button.textContent.trim() === '前往已安装'), settings), { timeout: 4000 });
+        await app.click(`${settings} button`, { text: '前往已安装' });
+      } finally {
+        registry.closeAllConnections();
+        registry.close();
+        await app.invoke('plugins:marketRemoveRegistry', registryUrl);
+      }
+      await waitFor(() => app.exists(toggle));
+      if (await app.call((selector) => document.querySelector(selector).checked, toggle)) {
+        throw new Error('精选插件安装后应等待用户启用');
+      }
+      await app.click(toggle);
+      await waitFor(() => app.exists('#permission-dialog-title'));
+      await app.click('button', { text: '允许并启用' });
+      await waitFor(() => app.call((selector) => document.querySelector(selector)?.checked, toggle));
+      await app.click(`${settings} [class*=closeBtn]`);
+      await switchMode(app, '写作');
+      await quickOpen(app, '精选模板验收');
+
+      async function chooseCommand(label) {
+        await app.click('button[aria-label="打开命令面板"]');
+        await waitFor(() => app.exists('[aria-label="输入命令名称"]'));
+        await app.click('[aria-label="输入命令名称"] [role=option] span', { text: label });
+      }
+
+      await app.call(() => {
+        const editor = document.querySelector('[class*=splitEditor] .ProseMirror');
+        editor.focus();
+        const range = document.createRange();
+        range.selectNodeContents(editor.querySelector('strong'));
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+      await chooseCommand('笔记模板：将选区保存为模板');
+      await waitFor(() => app.exists('input[placeholder="模板名称"]'));
+      await app.type('本地模板');
+      await app.press('Enter');
+      await waitFor(() => app.call(() => document.body.innerText.includes('本地模板')));
+
+      await caretToEnd(app);
+      await chooseCommand('笔记模板：插入模板');
+      await waitFor(() => app.exists('[aria-label="选择笔记模板"]'));
+      await app.click('[aria-label="选择笔记模板"] [role=option] span', { text: '会议纪要' });
+      await waitFor(() => app.call(() => [...document.querySelectorAll('.ProseMirror h1')]
+        .some((heading) => heading.textContent === '会议纪要')));
+
+      await caretToEnd(app);
+      await chooseCommand('笔记模板：插入模板');
+      await waitFor(() => app.exists('[aria-label="选择笔记模板"]'));
+      await app.click('[aria-label="选择笔记模板"] [role=option] span', { text: '自定义：本地模板' });
+      await waitFor(() => app.call(() => [...document.querySelectorAll('.ProseMirror strong')]
+        .filter((node) => node.textContent === '本机模板见证').length === 2));
+      await app.press('s', { modifiers: MOD });
+      await waitFor(async () => (await contentOf(app, 'e2e-catalog'))?.includes('# 会议纪要'));
     },
   },
   {
@@ -530,6 +619,70 @@ const scenarios = [
       } finally {
         service.close();
       }
+    },
+  },
+  {
+    name: '保存：数据库中的属性已更新时，旧编辑会话的正文另存为副本',
+    async run(app) {
+      await switchMode(app, '写作');
+      await quickOpen(app, '并发属性修改');
+      await waitFor(async () => (await app.text('[class*=splitEditor] .ProseMirror'))?.includes('本地正文。'));
+      const changed = '---\nprogress: 2\n---\n\n本地正文。\n';
+      await app.sql('UPDATE knowledge_items SET content = ? WHERE id = ?', [changed, 'e2e-stale']);
+      await caretToEnd(app);
+      await app.type('待合并');
+      await app.press('s', { modifiers: MOD });
+      const copy = await waitFor(() => app.row('SELECT title, content FROM knowledge_items WHERE id != ? AND title LIKE ?',
+        ['e2e-stale', '并发属性修改%冲突副本%.md']), { message: '旧编辑会话没有生成冲突副本' });
+      if (await contentOf(app, 'e2e-stale') !== changed || !copy.content.includes('待合并')) {
+        throw new Error('属性改动或单独保存的正文丢失');
+      }
+    },
+  },
+  {
+    name: '知识库查询：同目录同名笔记各自命中和打开',
+    async run(app) {
+      for (const variant of ['Alpha', 'Beta']) {
+        await app.sql(
+          "INSERT INTO knowledge_items (id, title, type, status, content) VALUES (?, '同名检索.v2', 'note', 'ready', ?)",
+          [`query-${variant}`, `---\n状态: 进行中\n---\n\nShared${variant} 对应一篇独立笔记。\n`]
+        );
+      }
+      await app.sql(
+        "INSERT INTO knowledge_items (id, title, type, status, content) VALUES ('query-untitled', '', 'note', 'ready', ?)",
+        ['UntitledEvidence 也可以搜索。\n']
+      );
+      await reloadWithData(app);
+      const input = 'input[aria-label="搜索"]';
+      const submitQuery = async (query) => {
+        await app.press('p', { modifiers: MOD });
+        await waitFor(() => app.exists(input));
+        await app.click('[role="tab"]', { text: '知识库查询' });
+        await app.call((selector) => {
+          const field = document.querySelector(selector);
+          field.focus();
+          field.select();
+        }, input);
+        await app.type(query);
+      };
+      for (const variant of ['Beta', 'Alpha']) {
+        await submitQuery('file:同名检索 content:/^Shared(Alpha|Beta)/m [状态:进行中]');
+        await waitFor(() => app.call(() => {
+          const marks = [...document.querySelectorAll('[role="option"] mark')].map((element) => element.textContent);
+          return marks.includes('SharedAlpha') && marks.includes('SharedBeta');
+        }), { message: '同一虚拟路径的两个 Markdown 条目应分别被找到' });
+        await app.call((term) => [...document.querySelectorAll('[role="option"]')]
+          .find((entry) => entry.querySelector('mark')?.textContent === term).click(), `Shared${variant}`);
+        await waitFor(() => app.call((term) => {
+          const match = document.querySelector('.ProseMirror [class*="revealFlash"]');
+          return match?.checkVisibility() && match.textContent.includes(term);
+        }, `Shared${variant}`), { message: `查询应打开 ${variant} 对应的原文段落` });
+      }
+      await submitQuery('file:无标题 content:UntitledEvidence');
+      await waitFor(() => app.call(() => [...document.querySelectorAll('[role="option"] mark')]
+        .some((match) => match.textContent === 'UntitledEvidence')), { message: '托管库中尚未填写标题的笔记也应被索引' });
+      await app.click('[role="tab"]', { text: '全文' });
+      await app.press('Escape');
     },
   },
 ];

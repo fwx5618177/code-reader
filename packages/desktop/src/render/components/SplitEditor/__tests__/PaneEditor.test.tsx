@@ -7,10 +7,15 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import PaneEditor from '../PaneEditor';
+import { createCanvasFiles } from '../../../lib/canvas/canvas-files';
 import { DocumentEditorManager, getEditorManager } from '../../../lib/core/editor-model';
 import { createSuccessResult } from '../../../lib/core/save-engine';
 import type { ContentSnapshot } from '../../../lib/core/editor-model';
 import { getEditorBridge } from '../../../lib/plugins/editor-bridge';
+
+const canvasBindings = { files: createCanvasFiles([], () => []), openFile: vi.fn(), openWikiLink: vi.fn() };
+
+const baseBindings = { files: canvasBindings.files, getRows: () => [], openItem: vi.fn(), editProperty: vi.fn() };
 
 const executor = {
   save: vi.fn((snapshot: ContentSnapshot) =>
@@ -29,10 +34,10 @@ function Panes({ docId, focused }: { docId: string; focused: 'left' | 'right' })
   return (
     <>
       <div data-testid="left">
-        <PaneEditor docId={docId} focused={focused === 'left'} executor={executor} editorProps={editorProps} />
+        <PaneEditor docId={docId} focused={focused === 'left'} executor={executor} canvasBindings={canvasBindings} baseBindings={baseBindings} editorProps={editorProps} />
       </div>
       <div data-testid="right">
-        <PaneEditor docId={docId} focused={focused === 'right'} executor={executor} editorProps={editorProps} />
+        <PaneEditor docId={docId} focused={focused === 'right'} executor={executor} canvasBindings={canvasBindings} baseBindings={baseBindings} editorProps={editorProps} />
       </div>
     </>
   );
@@ -118,10 +123,10 @@ describe('PaneEditor 分栏编辑', () => {
     const { getByTestId, unmount } = render(
       <>
         <div data-testid="left">
-          <PaneEditor docId="doc" focused executor={executor} editorProps={editorProps} />
+          <PaneEditor docId="doc" focused executor={executor} canvasBindings={canvasBindings} baseBindings={baseBindings} editorProps={editorProps} />
         </div>
         <div data-testid="right">
-          <PaneEditor docId="doc" focused={false} executor={executor} editorProps={editorProps} />
+          <PaneEditor docId="doc" focused={false} executor={executor} canvasBindings={canvasBindings} baseBindings={baseBindings} editorProps={editorProps} />
         </div>
       </>
     );
@@ -145,7 +150,7 @@ describe('PaneEditor 分栏编辑', () => {
     const instance = openDocument('doc', '正文');
     const { getByTestId, unmount } = render(
       <div data-testid="left">
-        <PaneEditor docId="doc" focused executor={executor} editorProps={{ options: { showToolbar: false } }} />
+        <PaneEditor docId="doc" focused executor={executor} canvasBindings={canvasBindings} baseBindings={baseBindings} editorProps={{ options: { showToolbar: false } }} />
       </div>
     );
     await waitFor(() => expect(editorText(getByTestId('left'))).toBe('正文'));

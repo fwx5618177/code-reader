@@ -5,7 +5,9 @@
 // ================================
 
 import type {
+  BaseLayoutContribution,
   ConfigurationContribution,
+  FileTypeContribution,
   KeybindingContribution,
   LanguageContribution,
   MenuItemContribution,
@@ -16,13 +18,13 @@ import type {
 } from '@code-reader/plugin-system';
 import type { Permission } from './sandbox';
 
-export type { PluginDependency };
+export type { BaseLayoutContribution, PluginDependency };
 
 /** 插件唯一标识符（同时是插件目录名） */
 export type PluginId = string;
 
 /** 插件来源：随应用打包的内置插件 / 用户插件目录 */
-export type PluginSource = 'builtin' | 'user';
+export type PluginSource = 'builtin' | 'user' | 'catalog';
 
 /** 可释放资源 */
 export interface Disposable {
@@ -71,6 +73,11 @@ export type PluginLanguage = Pick<LanguageContribution, 'id' | 'name'> & {
   grammar: string;
 };
 
+/** 仅由宿主读取文件、解析与绘制的文件类型声明。 */
+export type PluginFileReader = Pick<FileTypeContribution, 'id' | 'name' | 'extensions'> & {
+  reader: NonNullable<FileTypeContribution['reader']>;
+};
+
 /** 插件配置项：只支持字符串、数字、布尔（可带枚举） */
 export interface PluginConfigurationProperty {
   type: 'string' | 'number' | 'boolean';
@@ -78,6 +85,7 @@ export interface PluginConfigurationProperty {
   description?: string;
   enum?: Array<string | number>;
   enumDescriptions?: string[];
+  sync?: boolean;
   minimum?: number;
   maximum?: number;
 }
@@ -114,6 +122,8 @@ export interface PluginManifest {
     configuration?: PluginConfiguration;
     themes: PluginTheme[];
     languages: PluginLanguage[];
+    baseLayouts?: BaseLayoutContribution[];
+    fileTypes?: PluginFileReader[];
   };
 }
 
@@ -138,8 +148,12 @@ export interface EditorAPI {
   getContent(): string;
   setContent(content: string): void;
   getSelection(): string;
+  /** 把 Markdown 编辑器的选区序列化为正文片段，保留格式 */
+  getMarkdownSelection(): string;
   replaceSelection(text: string): void;
   insertText(text: string): void;
+  /** 用 Markdown 片段替换选区，或在光标处插入。只支持可编辑的 Markdown 文档 */
+  insertMarkdown(markdown: string): void;
   getCursorPosition(): { line: number; column: number };
   setCursorPosition(line: number, column: number): void;
   /** 活动编辑器的文档语言：markdown / latex / plain */

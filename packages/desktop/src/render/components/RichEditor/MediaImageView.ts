@@ -7,10 +7,11 @@
 import { DOMSerializer, type Node as PMNode } from 'prosemirror-model';
 import type { NodeView } from 'prosemirror-view';
 import {
-  EMBED_MEDIA_MIME_ATTR,
-  EMBED_MEDIA_PATH_ATTR,
   MEDIA_SRC_ATTR,
+  EMBED_MEDIA_PATH_ATTR,
+  localMediaPath,
   localMediaTarget,
+  setMediaFileAttributes,
   type EmbedResolver,
 } from '../../lib/markdown';
 import { hydrateMediaElement } from '../ReadingWorkspace/embed-media';
@@ -20,6 +21,7 @@ class MediaImageView implements NodeView {
   /** 固定的外层元素（ProseMirror 记录的 DOM），重新解析时只替换内部 */
   readonly dom: HTMLElement;
   private local = false;
+  private html = '';
   private dispose: (() => void) | null = null;
 
   constructor(
@@ -30,14 +32,12 @@ class MediaImageView implements NodeView {
     this.dom = document.createElement('span');
     this.dom.className = 'markdown-media-node';
     this.dom.contentEditable = 'false';
-    this.dom.appendChild(this.render());
+    this.replaceIfChanged();
     registry.add(this);
   }
 
   /** 按 Schema 的 toDOM 生成元素；本地媒体解析为附件后加载，找不到时显示提示 */
   private render(): HTMLElement {
-    this.dispose?.();
-    this.dispose = null;
     const { dom } = DOMSerializer.renderSpec(document, this.node.type.spec.toDOM!(this.node));
     const element = dom as HTMLElement;
     const localSrc = element.hasAttribute('src') ? null : element.getAttribute(MEDIA_SRC_ATTR);
@@ -45,27 +45,37 @@ class MediaImageView implements NodeView {
     if (localSrc === null) return element;
 
     const target = localMediaTarget(localSrc);
-    const source = target ? this.getResolver()?.(target) : null;
+    const source = target ? this.getResolver()?.(target, undefined, localMediaPath(localSrc)) : null;
     if (source?.kind !== 'media') {
       const notice = document.createElement('span');
       notice.className = 'wiki-embed-missing';
       notice.textContent = `未找到附件「${target}」`;
       return notice;
     }
-    element.setAttribute(EMBED_MEDIA_PATH_ATTR, source.filePath);
-    if (source.mimeType) element.setAttribute(EMBED_MEDIA_MIME_ATTR, source.mimeType);
-    this.dispose = hydrateMediaElement(element);
+    setMediaFileAttributes(element, source);
     return element;
+  }
+
+  private replaceIfChanged(): void {
+    const element = this.render();
+    const html = element.outerHTML;
+    if (html === this.html) return;
+    this.html = html;
+    this.dispose?.();
+    this.dom.replaceChildren(element);
+    this.dispose = element.hasAttribute(EMBED_MEDIA_PATH_ATTR) ? hydrateMediaElement(element) : null;
   }
 
   /** 知识库条目变化后重新解析本地媒体 */
   refresh(): void {
-    if (this.local) this.dom.replaceChildren(this.render());
+    if (this.local) this.replaceIfChanged();
   }
 
   update(node: PMNode): boolean {
     if (node.type !== this.node.type || node.attrs.src !== this.node.attrs.src) return false;
+    const changed = !node.sameMarkup(this.node);
     this.node = node;
+    if (changed) this.replaceIfChanged();
     return true;
   }
 

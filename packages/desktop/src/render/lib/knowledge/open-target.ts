@@ -6,6 +6,7 @@
 import type { KnowledgeItem } from '../../types/knowledge';
 import { isWritingDocument } from '../documents/constants';
 import { resolveArticle, resolveAttachmentKind } from '../reading';
+import { pluginFileReader } from '../plugins/file-readers';
 
 export type ItemOpenTarget = 'writing' | 'reading' | 'knowledge';
 
@@ -18,13 +19,14 @@ type ItemShape = Pick<KnowledgeItem, 'type' | 'title' | 'content' | 'filePath' |
 export function isReadableItem(item: ItemShape): boolean {
   if (isWritingDocument(item)) return false;
   if (item.type === 'document' || item.type === 'webpage') return true;
+  if (pluginFileReader(item)) return true;
   const kind = resolveAttachmentKind(item);
   return kind === 'pdf' || kind === 'epub' || resolveArticle(item) !== null;
 }
 
 /** 打开条目时进入的模式 */
-export function itemOpenTarget(item: Pick<KnowledgeItem, 'type'>): ItemOpenTarget {
+export function itemOpenTarget(item: Pick<KnowledgeItem, 'type'> & Partial<Pick<KnowledgeItem, 'filePath' | 'mimeType'>>): ItemOpenTarget {
   if (isWritingDocument(item)) return 'writing';
-  if (item.type === 'document') return 'reading';
+  if (item.type === 'document' || pluginFileReader(item)) return 'reading';
   return 'knowledge';
 }

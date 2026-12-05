@@ -36,7 +36,10 @@ export interface EditorTabsState {
   closed: ClosedTab[];
 }
 
+export type EditorTabsLayout = Pick<EditorTabsState, 'panes' | 'focusedPane'>;
+
 export type EditorTabsAction =
+  | { type: 'restoreLayout'; layout: EditorTabsLayout }
   /** 在聚焦窗格中打开（已打开则激活） */
   | { type: 'open'; docId: string }
   | { type: 'activate'; pane: PaneIndex; docId: string }
@@ -133,6 +136,8 @@ export function editorTabsReducer(
   action: EditorTabsAction
 ): EditorTabsState {
   switch (action.type) {
+    case 'restoreLayout':
+      return { ...state, ...action.layout };
     case 'open': {
       const pane = state.focusedPane;
       const group = state.panes[pane];

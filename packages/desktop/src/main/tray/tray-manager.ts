@@ -321,7 +321,6 @@ export class TrayManager {
       },
       {
         label: '快速笔记',
-        accelerator: 'CmdOrCtrl+N',
         click: () => {
           this.showAndFocusWindow();
           // Send message to renderer to open quick input
@@ -330,7 +329,6 @@ export class TrayManager {
       },
       {
         label: '搜索',
-        accelerator: 'CmdOrCtrl+P',
         click: () => {
           this.showAndFocusWindow();
           this.mainWindow?.webContents.send('tray:open-search');
@@ -355,7 +353,6 @@ export class TrayManager {
         submenu: [
           {
             label: '知识库',
-            accelerator: 'CmdOrCtrl+1',
             click: () => {
               this.mainWindow?.webContents.send('tray:switch-mode', 'knowledge');
               this.showAndFocusWindow();
@@ -363,7 +360,6 @@ export class TrayManager {
           },
           {
             label: '写作',
-            accelerator: 'CmdOrCtrl+2',
             click: () => {
               this.mainWindow?.webContents.send('tray:switch-mode', 'writing');
               this.showAndFocusWindow();
@@ -371,7 +367,6 @@ export class TrayManager {
           },
           {
             label: '阅读',
-            accelerator: 'CmdOrCtrl+3',
             click: () => {
               this.mainWindow?.webContents.send('tray:switch-mode', 'reading');
               this.showAndFocusWindow();
@@ -384,7 +379,6 @@ export class TrayManager {
       // Preferences
       {
         label: '偏好设置',
-        accelerator: 'CmdOrCtrl+,',
         click: () => {
           this.showAndFocusWindow();
           this.mainWindow?.webContents.send('tray:open-settings');

@@ -8,8 +8,9 @@
 // ================================
 
 import type { MarkdownToken as Token } from '@code-reader/markdown-parser';
+import { vaultWikiTarget } from '@code-reader/reading-formats/vault-path';
 import { createTokenizer, type WikiLinkParts } from '../markdown';
-import { displayTitle, normalizeLinkTarget, textExtension } from './link-index';
+import { displayTitle, normalizeLinkTarget, textExtension, type LinkIndex } from './link-index';
 
 /** 单篇文档的改写结果 */
 export interface LinkRewriteResult {
@@ -63,25 +64,22 @@ interface Edit {
   text: string;
 }
 
-/**
- * 改写单篇文档中指向 oldTitle 的链接
- */
-export function rewriteLinksForRename(markdown: string, oldTitle: string, newTitle: string): LinkRewriteResult {
-  const oldKey = normalizeLinkTarget(oldTitle);
-  const newName = displayTitle(newTitle).trim();
-  if (!oldKey || !newName || !markdown.includes('[[')) return { content: markdown, count: 0 };
+/** 只改写分词器识别的双向链接目标，保留显示文字、标题与嵌入标记。 */
+export function rewriteWikiTargets(markdown: string, resolve: (target: string) => string | undefined): LinkRewriteResult {
+  if (!markdown.includes('[[')) return { content: markdown, count: 0 };
 
   const { lines, starts } = splitLines(markdown);
   const edits: Edit[] = [];
 
   /** 源码 position 处是 [[inner]] 时，生成目标部分的替换 */
   const rewriteAt = (position: number, inner: string, parts: WikiLinkParts): void => {
-    if (normalizeLinkTarget(parts.target) !== oldKey) return;
+    if (!parts.target) return;
+    const replacement = resolve(parts.target);
+    if (!replacement || replacement === parts.target) return;
     if (!markdown.startsWith(`[[${inner}]]`, position)) return;
     const from = position + 2 + (inner.length - inner.trimStart().length);
     const to = from + parts.target.length;
-    // 原链接带扩展名（[[旧名.md]]）时保留扩展名
-    edits.push({ from, to, text: newName + textExtension(parts.target) });
+    edits.push({ from, to, text: replacement });
   };
 
   // 表格单元格的行内 token 没有行号，沿用所在行（tr_open）的行号
@@ -158,6 +156,16 @@ export function rewriteLinksForRename(markdown: string, oldTitle: string, newTit
   return { content, count: edits.length };
 }
 
+/** 改写指向旧标题的链接；原链接带文本扩展名时保留。 */
+export function rewriteLinksForRename(markdown: string, oldTitle: string, newTitle: string): LinkRewriteResult {
+  const oldKey = normalizeLinkTarget(oldTitle);
+  const newName = displayTitle(newTitle).trim();
+  if (!oldKey || !newName) return { content: markdown, count: 0 };
+  return rewriteWikiTargets(markdown, (target) =>
+    normalizeLinkTarget(target) === oldKey ? newName + textExtension(target) : undefined
+  );
+}
+
 /**
  * 计算重命名需要改写的全部文档
  * 新旧标题指向同一链接目标时无需改写；新标题能否作为链接目标由调用方用 isLinkableTitle 判断
@@ -168,6 +176,45 @@ export function planLinkRename(sources: LinkSource[], oldTitle: string, newTitle
   for (const source of sources) {
     const result = rewriteLinksForRename(source.content, oldTitle, newTitle);
     if (result.count === 0) continue;
+    plan.changes.push({ id: source.id, content: result.content, count: result.count });
+    plan.count += result.count;
+  }
+  return plan;
+}
+
+/** 文件夹知识库只改写原本解析到被改名文件的引用。 */
+export function planFileLinkRename(
+  sources: LinkSource[], before: LinkIndex, id: string, oldTitle: string, path: string
+): LinkRenamePlan {
+  const plan: LinkRenamePlan = { changes: [], count: 0 };
+  const oldKey = normalizeLinkTarget(oldTitle);
+  for (const source of sources) {
+    const result = rewriteWikiTargets(source.content, (target) => {
+      if (normalizeLinkTarget(target.slice(target.lastIndexOf('/') + 1)) !== oldKey) return undefined;
+      if (before.resolve(target, source.id)?.id !== id) return undefined;
+      const newTarget = textExtension(target) ? path : displayTitle(path);
+      return `/${newTarget}`;
+    });
+    if (!result.count) continue;
+    plan.changes.push({ id: source.id, content: result.content, count: result.count });
+    plan.count += result.count;
+  }
+  return plan;
+}
+
+/** 移动笔记时保留指向它的链接，也保留移动后可能改指其他同名文件的出链。 */
+export function planFileLinkMove(sources: LinkSource[], before: LinkIndex, id: string, path: string): LinkRenamePlan {
+  const plan: LinkRenamePlan = { changes: [], count: 0 };
+  for (const source of sources) {
+    const result = rewriteWikiTargets(source.content, (target) => {
+      const resolved = before.resolve(target, source.id);
+      if (!resolved || (source.id !== id && resolved.id !== id)) return undefined;
+      const relative = resolved.id === id ? path : resolved.relativeFilePath;
+      if (!relative) return undefined;
+      const canonical = vaultWikiTarget(textExtension(target) ? relative : displayTitle(relative));
+      return canonical !== target ? canonical : undefined;
+    });
+    if (!result.count) continue;
     plan.changes.push({ id: source.id, content: result.content, count: result.count });
     plan.count += result.count;
   }

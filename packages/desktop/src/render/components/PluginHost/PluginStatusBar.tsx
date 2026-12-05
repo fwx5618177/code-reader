@@ -7,6 +7,7 @@ import React, { useSyncExternalStore } from 'react';
 import { Command } from 'lucide-react';
 import { getStatusBarItems, subscribeExtensions } from '../../lib/plugins/extension-registry';
 import { pluginService } from '../../services/pluginService';
+import { formatShortcutHint, useShortcutLabels } from '../../hooks/useShortcutLabels';
 import { usePluginHost } from './index';
 import styles from './PluginStatusBar.module.scss';
 
@@ -15,6 +16,7 @@ const getItems = () => getStatusBarItems(pluginService.registry);
 
 const PluginStatusBar: React.FC = () => {
   const items = useSyncExternalStore(subscribe, getItems);
+  const shortcuts = useShortcutLabels();
   const { openCommandPalette, runCommand } = usePluginHost();
 
   return (
@@ -40,7 +42,7 @@ const PluginStatusBar: React.FC = () => {
       <button
         type="button"
         className={`${styles.item} ${styles.clickable}`}
-        title="命令面板（⌘⇧P / Ctrl+Shift+P）"
+        title={formatShortcutHint('命令面板', shortcuts.palette)}
         aria-label="打开命令面板"
         onClick={openCommandPalette}
       >

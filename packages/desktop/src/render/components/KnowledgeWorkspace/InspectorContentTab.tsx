@@ -2,16 +2,19 @@
 // 详情面板「原始内容」：附件预览（图片 / 音视频 / 文件）、正文、转写、书签链接
 // ================================
 
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useContext, useMemo, useRef } from 'react';
 import { ExternalLink } from 'lucide-react';
 import type { KnowledgeItem } from '../../types/knowledge';
 import { renderContentToHtml, wikiLinkClickTarget } from '../../lib/markdown';
 import { resolveArticle, resolveAttachmentKind, sourceHost, type ArticleSource } from '../../lib/reading';
 import { displayTitle } from '../../lib/links/link-index';
-import { useEmbedResolver } from '../../lib/links/embed';
+import { openMarkdownAnchor, useLinkResolver } from '../../lib/links/embed';
+import { VaultQueryContext } from '../../lib/vault-query/context';
 import { useEmbedMedia } from '../ReadingWorkspace/embed-media';
 import { ReadingAttachment } from '../ReadingWorkspace/ReadingAttachment';
 import { openExternal } from '../ReadingWorkspace/system';
+import { VaultQueryBlocks } from '../RichEditor/VaultQueryBlocks';
+import { BaseEmbedLayouts } from '../BaseEditor/BaseEmbedLayouts';
 import readingStyles from '../ReadingWorkspace/ReadingView.module.scss';
 import styles from './Inspector.module.scss';
 
@@ -38,11 +41,15 @@ export const InspectorContentTab: React.FC<InspectorContentTabProps> = ({ item, 
     () => articleOf({ type, title, content, filePath, mimeType }),
     [type, title, content, filePath, mimeType]
   );
-  const resolveEmbed = useEmbedResolver(article?.content);
-  const html = useMemo(
-    () => (article ? renderContentToHtml(article.content, article.format, { resolveEmbed, title }).html : null),
-    [article, resolveEmbed, title]
+  const resolver = useLinkResolver(item.id);
+  const resolveEmbed = article?.content.includes('![') ? resolver?.resolveEmbed : undefined;
+  const resolveInlineBase = resolveEmbed || /base/iu.test(article?.content ?? '') ? resolver?.resolveInlineBase : undefined;
+  const queryBlocks = Boolean(useContext(VaultQueryContext));
+  const rendered = useMemo(
+    () => (article ? renderContentToHtml(article.content, article.format, { resolveEmbed, resolveInlineBase, title, queryBlocks }) : null),
+    [article, resolveEmbed, resolveInlineBase, title, queryBlocks]
   );
+  const html = rendered?.html ?? null;
   useEmbedMedia(articleRef, html);
   const transcript = item.transcript?.trim();
 
@@ -59,9 +66,9 @@ export const InspectorContentTab: React.FC<InspectorContentTabProps> = ({ item, 
         return;
       }
       const href = anchor.getAttribute('href') ?? '';
-      if (/^(https?:|mailto:)/i.test(href)) openExternal(href);
+      if (!openMarkdownAnchor(anchor, resolver) && /^(https?:|mailto:)/i.test(href)) openExternal(href);
     },
-    [article, onWikiLink]
+    [article, onWikiLink, resolver]
   );
 
   if (!attachmentKind && !html && !transcript) {
@@ -95,6 +102,7 @@ export const InspectorContentTab: React.FC<InspectorContentTabProps> = ({ item, 
     <div className={styles.tabBody}>
       {attachmentKind && item.filePath && (
         <ReadingAttachment
+          key={item.fileRevision}
           filePath={item.filePath}
           mimeType={item.mimeType}
           kind={attachmentKind}
@@ -108,13 +116,15 @@ export const InspectorContentTab: React.FC<InspectorContentTabProps> = ({ item, 
         </section>
       )}
       {html !== null && (
-        <div
+        <><div
           ref={articleRef}
           className={`${readingStyles.article} ${styles.article}`}
+          data-page-preview-source={item.id}
           onClick={handleClick}
           // 正文由本地 Markdown 渲染器生成
           dangerouslySetInnerHTML={{ __html: html }}
-        />
+        />{queryBlocks && <VaultQueryBlocks container={articleRef} html={html} />}
+          {rendered?.baseLayouts && <BaseEmbedLayouts container={articleRef} rendered={rendered} onOpen={onWikiLink} />}</>
       )}
     </div>
   );

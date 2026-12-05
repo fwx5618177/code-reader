@@ -41,6 +41,7 @@ export const SplitEditor: React.FC<SplitEditorProps> = ({ tabs, renderPane, empt
         return (
           <section
             key={pane}
+            data-navigation-pane={pane}
             className={styles.pane}
             style={isLeftOfSplit ? { flex: `0 0 ${ratio.size}%` } : undefined}
           >

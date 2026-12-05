@@ -4,6 +4,7 @@
 // ================================
 
 import { getSQLiteService } from './sqlite';
+import { getWorkspaceManager } from '../workspace/workspace-manager';
 import { randomUUID } from 'crypto';
 import {
   normalizeRetentionPolicy,
@@ -170,7 +171,7 @@ class VersionHistoryService {
   /**
    * Create a new version snapshot
    */
-  async createVersion(input: CreateVersionInput): Promise<DocumentVersion> {
+  createVersion(input: CreateVersionInput): DocumentVersion {
     const db = getSQLiteService();
 
     // Get the latest version number for this item
@@ -457,25 +458,25 @@ class VersionHistoryService {
       throw new Error(`Version ${versionId} does not belong to item ${itemId}`);
     }
 
-    // Create a new version with the restored content
-    const restoredVersion = await this.createVersion({
-      itemId,
-      title: version.title || undefined,
-      content: version.content || undefined,
-      summary: version.summary || undefined,
-      changeType: 'restore',
-      changeDescription: `Restored from version ${version.versionNumber}`,
-      authorType: 'user',
-    });
-
-    // Update the knowledge item with restored content
     const db = getSQLiteService();
-    db.run(
-      `UPDATE knowledge_items
-       SET title = ?, content = ?, summary = ?, updated_at = datetime('now')
-       WHERE id = ?`,
-      [version.title, version.content, version.summary, itemId]
-    );
+    const restore = () => {
+      const restored = this.createVersion({
+        itemId,
+        title: version.title || undefined,
+        content: version.content || undefined,
+        summary: version.summary || undefined,
+        changeType: 'restore',
+        changeDescription: `Restored from version ${version.versionNumber}`,
+        authorType: 'user',
+      });
+      db.run(
+        `UPDATE knowledge_items SET title = COALESCE(?, title), content = ?, summary = ?, updated_at = ? WHERE id = ?`,
+        [version.title, version.content, version.summary, new Date().toISOString(), itemId]
+      );
+      return restored;
+    };
+    const vault = getWorkspaceManager().getActiveVault();
+    const restoredVersion = vault ? vault.runWrite({ itemId }, restore) : db.transaction(restore);
 
     console.log(`[VersionHistory] Restored item ${itemId} to version ${version.versionNumber}`);
 

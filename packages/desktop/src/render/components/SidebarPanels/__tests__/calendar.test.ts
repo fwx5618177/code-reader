@@ -1,10 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { createDailyNoteLookup, dailyNoteFileName } from '@code-reader/vault-views/daily-notes';
 import {
   buildMonthGrid,
   CALENDAR_CELLS,
   dayKey,
-  diaryDayKey,
-  diaryTitle,
   groupByDay,
 } from '../calendar';
 
@@ -50,12 +49,11 @@ describe('groupByDay', () => {
 });
 
 describe('日记标题', () => {
-  it('生成与识别日记标题', () => {
-    const date = new Date(2026, 9, 17);
-    expect(diaryTitle(date)).toBe('日记 2026-10-17.md');
-    expect(diaryDayKey(diaryTitle(date))).toBe('2026-10-17');
-    expect(diaryDayKey('日记 2026-10-17')).toBe('2026-10-17');
-    expect(diaryDayKey('周记 2026-10-17.md')).toBeNull();
-    expect(diaryDayKey('日记 草稿.md')).toBeNull();
+  it('生成与识别原有日记的 Markdown 路径', () => {
+    const day = dayKey(new Date(2026, 9, 17));
+    expect(dailyNoteFileName(day)).toBe('日记 2026-10-17.md');
+    const lookup = createDailyNoteLookup(['周记 2026-10-17.md', '日记 草稿.md', '归档/日记 2026-10-17.md']);
+    expect(lookup(day)).toBe('归档/日记 2026-10-17.md');
+    expect(lookup('2026-10-18')).toBeUndefined();
   });
 });

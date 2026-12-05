@@ -1,0 +1,42 @@
+.panel {
+  color: var(--text, var(--text-primary)); background: var(--surface, var(--bg-primary));
+  border: 1px solid var(--line, var(--border-primary)); border-radius: 14px;
+  width: min(38rem, 96vw); max-height: 88dvh; padding: 0; overflow: auto;
+}
+.panel::backdrop { background: rgb(0 0 0 / 46%); }
+.panel section { display: grid; gap: 12px; padding: 16px; }
+.panel header { display: flex; align-items: center; justify-content: space-between; }
+.panel h2 { margin: 0; font-size: 1.15rem; }
+.panel form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.panel form > div, .panel li > div { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.panel label { display: grid; gap: 4px; font-size: .875rem; }
+.panel button, .panel select, .panel input {
+  border: 1px solid var(--line, var(--border-primary)); background: var(--page, var(--bg-secondary));
+  color: inherit; font: inherit; border-radius: 6px; min-width: 0; padding: 5px 8px; min-height: 32px;
+}
+.panel button { cursor: pointer; }
+.panel button:disabled { opacity: .5; cursor: default; }
+.panel ul { display: grid; gap: 5px; list-style: none; padding: 0; margin: 6px 0 0; }
+.panel li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.panel li > button { flex: 1; text-align: left; overflow-wrap: anywhere; border-color: transparent; }
+.panel li > span { font-size: .8rem; color: var(--muted, var(--text-secondary)); }
+.panel summary { cursor: pointer; overflow-wrap: anywhere; }
+.panel [role='alert'] { color: var(--warning, var(--color-error)); margin: 0; overflow-wrap: anywhere; }
+
+.sync { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.sync h3, .sync p { margin: 0; }
+.sync p { font-size: .9em; }
+.sync form, .sync form label, .sync > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sync input, .sync button {
+  min-height: 34px; min-width: 0; padding: 5px 8px; color: inherit; font: inherit;
+  border: 1px solid var(--line, var(--border-primary)); border-radius: 6px; background: var(--page, var(--bg-secondary));
+}
+.sync button:enabled { cursor: pointer; }
+.sync button:disabled { opacity: .55; }
+.sync [role='alert'] { color: var(--warning, var(--color-error)); }
+
+@media (max-width: 580px) {
+  .panel button, .panel select, .panel input { min-height: 42px; }
+  .sync input, .sync button { min-height: 44px; }
+  .panel li > button { flex-basis: 65%; }
+}

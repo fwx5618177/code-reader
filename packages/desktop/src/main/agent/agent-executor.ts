@@ -79,6 +79,7 @@ export interface ItemStatusChangedEvent {
 }
 
 export interface ProcessItemOptions {
+  expectedWorkspaceId?: string;
   transcribe?: boolean;
   summarize?: boolean;
   extractTags?: boolean;

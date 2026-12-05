@@ -54,6 +54,7 @@ export const SettingSelect: React.FC<SettingSelectProps> = ({
     </div>
     <select
       className={styles.settingSelect}
+      aria-label={label}
       value={value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value)}

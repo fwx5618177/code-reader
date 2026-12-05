@@ -40,6 +40,7 @@ function ItemRow({ index, style, ariaAttributes, items, selectedId, onOpen, desc
       <button
         type="button"
         className={`${styles.row} ${item.id === selectedId ? styles.rowSelected : ''}`}
+        data-page-preview-item={item.id}
         onClick={() => onOpen(item.id)}
         title={title}
       >

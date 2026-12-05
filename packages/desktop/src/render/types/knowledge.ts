@@ -66,6 +66,12 @@ export interface KnowledgeItem extends BaseEntity {
   content?: string;
   /** 原始文件路径（媒体/文档） */
   filePath?: string;
+  /** 文件夹知识库中的原始文档相对路径 */
+  relativeFilePath?: string;
+  /** 原目录文本文件的版本，用于校验持久化搜索缓存。 */
+  sourceRevision?: string;
+  /** 原目录附件版本，用于重新加载外部替换的附件。 */
+  fileRevision?: string;
   /** 文件大小（字节） */
   fileSize?: number;
   /** MIME 类型 */

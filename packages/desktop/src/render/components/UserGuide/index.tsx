@@ -1,6 +1,6 @@
 // ================================
 // 使用指南（应用内）
-// 渲染随应用打包的 docs/USER_GUIDE.md：左侧章节目录（可按关键字过滤，滚动时标出当前章节），右侧正文。
+// 渲染随应用打包的 docs/01-USER_GUIDE.md：左侧章节目录（可按关键字过滤，滚动时标出当前章节），右侧正文。
 // 正文与写作预览共用 Markdown 渲染器与排版；站内锚点按 GitHub 的规则换算，外部链接在系统浏览器中打开。
 // 入口：Ribbon 底部的“使用指南”、F1、菜单栏 帮助 → 使用指南、“从这里开始”卡片
 // ================================
@@ -17,12 +17,12 @@ export interface UserGuideProps {
   onClose: () => void;
 }
 
-/** 指南正文约 9 万字，第一次打开时才加载并渲染，之后复用 */
+/** 首次打开时加载并渲染指南，之后复用 */
 let rendered: Promise<RenderedDocument> | null = null;
 
 function loadGuide(): Promise<RenderedDocument> {
   if (!rendered) {
-    rendered = import('../../../../../../docs/USER_GUIDE.md?raw').then(({ default: source }) =>
+    rendered = import('../../../../../../docs/01-USER_GUIDE.md?raw').then(({ default: source }) =>
       renderContentToHtml(source, 'markdown', { title: '使用指南' })
     );
     // 加载失败时允许下次打开重试

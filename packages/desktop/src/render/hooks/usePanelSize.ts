@@ -3,7 +3,7 @@
 // ================================
 
 import { useCallback, useEffect, useState } from 'react';
-import { clampPanelSize, loadPanelSize, savePanelSize, type PanelSizeSpec } from '../lib/layout/panel-sizes';
+import { clampPanelSize, loadPanelSize, panelSizesRestored, savePanelSize, type PanelSizeSpec } from '../lib/layout/panel-sizes';
 
 export interface PanelSize {
   size: number;
@@ -18,6 +18,11 @@ export function usePanelSize(spec: PanelSizeSpec): PanelSize {
   useEffect(() => {
     savePanelSize(spec.id, size);
   }, [spec.id, size]);
+  useEffect(() => {
+    const restore = () => setSizeState(loadPanelSize(spec));
+    window.addEventListener(panelSizesRestored, restore);
+    return () => window.removeEventListener(panelSizesRestored, restore);
+  }, [spec]);
 
   const setSize = useCallback((next: number) => setSizeState(clampPanelSize(next, spec)), [spec]);
   const reset = useCallback(() => setSizeState(spec.defaultSize), [spec]);

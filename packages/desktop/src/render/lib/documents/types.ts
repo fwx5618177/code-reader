@@ -15,6 +15,7 @@ export interface Document {
   isFavorite: boolean;
   isPinned: boolean;
   folderId?: string;
+  relativeFilePath?: string;
 }
 
 /**
@@ -59,6 +60,7 @@ export interface DocumentRow {
   type: string;
   status: string;
   folder_id: string | null;
+  relative_file_path: string | null;
   is_favorite: number;
   is_pinned: number;
   is_deleted: number;
@@ -91,6 +93,7 @@ export function rowToDocument(row: DocumentRow): Document {
     isFavorite: row.is_favorite === 1,
     isPinned: row.is_pinned === 1,
     folderId: row.folder_id || undefined,
+    relativeFilePath: row.relative_file_path ?? undefined,
   };
 }
 

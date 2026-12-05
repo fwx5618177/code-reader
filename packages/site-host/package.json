@@ -1,0 +1,12 @@
+{
+  "name": "@code-reader/site-host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test server.test.mjs",
+    "typecheck": "node --check server.mjs && node --check storage.mjs && node --check access.mjs && node --check publishers.mjs && node --check server.test.mjs"
+  }
+}

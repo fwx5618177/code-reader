@@ -15,6 +15,10 @@
       "import": "./dist/algorithms/index.js",
       "types": "./dist/algorithms/index.d.ts"
     },
+    "./histogram": {
+      "import": "./dist/algorithms/histogram-diff.js",
+      "types": "./dist/algorithms/histogram-diff.d.ts"
+    },
     "./cache": {
       "import": "./dist/cache/index.js",
       "types": "./dist/cache/index.d.ts"

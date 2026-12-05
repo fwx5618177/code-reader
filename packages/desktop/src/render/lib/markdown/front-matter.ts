@@ -10,10 +10,12 @@ import {
   flowDepth,
   flowSequenceEnd,
   frontmatterList,
+  isFrontmatterEnd,
+  isFrontmatterStart,
   splitFlowItems,
   splitFrontmatter,
   withoutFlowComment,
-} from '../transfer/frontmatter';
+} from '@code-reader/vault-views/markdown-frontmatter';
 
 /** 文档属性中与知识库同步的字段 */
 export interface DocumentProperties {
@@ -25,7 +27,7 @@ const unique = (values: string[]) => [...new Set(values.map((value) => value.tri
 
 /** 读取文档开头 YAML 头部中的标签与别名（标签可以写成 #标签，按知识库的层级标签规则规范化） */
 export function documentProperties(markdown: string): DocumentProperties {
-  if (!markdown.startsWith('---')) return { tags: [], aliases: [] };
+  if (!/^\uFEFF?---/.test(markdown)) return { tags: [], aliases: [] };
   const { data } = splitFrontmatter(markdown);
   return {
     tags: unique(frontmatterList(data.tags ?? data.tag).map((tag) => normalizeTagPath(tag.replace(/^#/, '')))),
@@ -50,8 +52,8 @@ export function sameTagSet(a: readonly string[], b: readonly string[]): boolean 
 
 /** YAML 头部中顶层 tags（或 tag）键所在的行与头部结束行；没有头部或没有该键时为 null */
 function locateTagsKey(lines: readonly string[]): { keyLine: number; end: number } | null {
-  if (lines[0]?.trim() !== '---') return null;
-  const end = lines.findIndex((line, index) => index > 0 && (line.trim() === '---' || line.trim() === '...'));
+  if (!isFrontmatterStart(lines[0] ?? '')) return null;
+  const end = lines.findIndex((line, index) => index > 0 && isFrontmatterEnd(line));
   if (end === -1) return null;
   for (let line = 1; line < end; line++) {
     if (/^tags?\s*:/.test(lines[line]!)) return { keyLine: line, end };
@@ -61,7 +63,7 @@ function locateTagsKey(lines: readonly string[]): { keyLine: number; end: number
 
 /** 文档属性里是否写了 tags（或 tag）键：有时条目标签的修改会写回 YAML */
 export function hasFrontMatterTags(markdown: string): boolean {
-  return markdown.startsWith('---') && locateTagsKey(markdown.split(/\r?\n/)) !== null;
+  return /^\uFEFF?---/.test(markdown) && locateTagsKey(markdown.split(/\r?\n/)) !== null;
 }
 
 /** 行内数组与块列表里需要加引号的值 */
@@ -73,7 +75,7 @@ const needsQuotes = (value: string) => /[,[\]{}"]|: |^['&*!|>%@`]|^\s|\s$/.test(
  * 保留下来的标签顺序不变，新标签追加在后面。标签集合没变或没有 tags 键时原样返回
  */
 export function setFrontMatterTags(markdown: string, tags: readonly string[]): string {
-  if (!markdown.startsWith('---')) return markdown;
+  if (!/^\uFEFF?---/.test(markdown)) return markdown;
   const eol = markdown.includes('\r\n') ? '\r\n' : '\n';
   const lines = markdown.split(/\r?\n/);
   const located = locateTagsKey(lines);

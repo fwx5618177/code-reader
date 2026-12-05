@@ -51,13 +51,13 @@ const MODES = [
 
 const FIRST_STEPS: React.ReactNode[] = [
   <>
-    按 <kbd>⌘,</kbd> 打开设置 → <strong>AI 服务</strong>，添加服务商并填写 API Key（可以跳过，只是没有自动整理）
+    打开设置 → <strong>AI 服务</strong>，添加服务商并填写 API Key 即可启用自动整理
   </>,
   <>
-    按 <kbd>⌘N</kbd> 写下一句话，<kbd>⌘↵</kbd> 保存：它进入知识库，几秒后出现摘要和标签
+    点击左侧的 <strong>快速笔记</strong> 写下一句话，<kbd>⌘↵</kbd> 保存到知识库
   </>,
   <>
-    按 <kbd>⌘2</kbd> 到写作，在左侧新建 Markdown 文档，输入 <code># 标题</code>、<code>**粗体**</code>、
+    切换到写作，在左侧新建 Markdown 文档，输入 <code># 标题</code>、<code>**粗体**</code>、
     <code>$E=mc^2$</code>
   </>,
   <>
@@ -146,7 +146,7 @@ const WelcomeGuide: React.FC<WelcomeGuideProps> = ({ isOpen, onClose, onOpenGuid
           </section>
 
           <section className={styles.guideSection}>
-            <h3 className={styles.guideSectionTitle}>常用快捷键（Windows / Linux 上 ⌘ 换成 Ctrl）</h3>
+            <h3 className={styles.guideSectionTitle}>默认快捷键（Windows / Linux 上 ⌘ 换成 Ctrl）</h3>
             <ul className={styles.shortcutGrid}>
               {SHORTCUTS.map(([key, text]) => (
                 <li key={key} className={styles.shortcutItem}>

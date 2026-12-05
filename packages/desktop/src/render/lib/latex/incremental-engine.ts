@@ -33,6 +33,7 @@ import { LatexParser } from './parser';
 import { LatexRenderer } from './renderer';
 import { findBodyRange, scanBlock, countNewlines, type BodyRange } from './block-segmenter';
 import { latexToPlainText } from './text-symbols';
+import type { BibliographyPreview } from './bibliography';
 
 // ================================
 // 类型定义
@@ -82,6 +83,7 @@ interface BodyBlock {
   readonly nodes: readonly LatexNode[];
   readonly sections: readonly TocEntry[];
   readonly hasToc: boolean;
+  readonly hasReferences: boolean;
   readonly unmatched: boolean;
 }
 
@@ -280,6 +282,9 @@ export class IncrementalLatexEngine {
   private blocks: LatexBlock[] = [];
   private sectionIndex: TocEntry[] = [];
   private tocSig = '';
+  private bibliography?: BibliographyPreview;
+  private bibliographySignature = '';
+  private bibliographyVersion = 0;
   private blockSeq = 0;
 
   // 渲染 Worker（惰性创建，不可用时回退主线程）
@@ -345,6 +350,17 @@ export class IncrementalLatexEngine {
   /** 当前渲染块（按文档顺序） */
   getBlocks(): readonly LatexBlock[] {
     return this.blocks;
+  }
+
+  setBibliography(bibliography: BibliographyPreview): boolean {
+    const signature = bibliography.entries.length || bibliography.issues.length ? JSON.stringify(bibliography) : '';
+    if (this.bibliographySignature === signature) return false;
+    this.bibliographySignature = signature;
+    this.bibliography = bibliography;
+    this.bibliographyVersion++;
+    this.renderer.setBibliography(bibliography);
+    this.blocks = this.buildBlocks();
+    return true;
   }
 
   /**
@@ -464,6 +480,7 @@ export class IncrementalLatexEngine {
       nodes,
       sections: collectSections(nodes),
       hasToc: source.includes('\\tableofcontents'),
+      hasReferences: /\\(?:bibliography|printbibliography|cite\w*|\w+cite)(?![A-Za-z])/u.test(source),
       unmatched,
     };
   }
@@ -525,6 +542,8 @@ export class IncrementalLatexEngine {
       const startLine = line;
       line += block.newlines;
       const endsWithNewline = this.text.charCodeAt(block.end - 1) === 10;
+      const bibliographyChanged = this.bibliographyVersion && block.hasReferences;
+      const renderKey = block.hasToc ? `${macroSig}:${block.hash}:${this.tocSig}` : `${macroSig}:${block.hash}`;
       blocks.push({
         id: block.id,
         kind: 'body',
@@ -532,7 +551,7 @@ export class IncrementalLatexEngine {
         end: block.end,
         startLine,
         endLine: endsWithNewline ? line : line + 1,
-        renderKey: block.hasToc ? `${macroSig}:${block.hash}:${this.tocSig}` : `${macroSig}:${block.hash}`,
+        renderKey: bibliographyChanged ? `${renderKey}:bib:${this.bibliographyVersion}` : renderKey,
         nodes: block.nodes,
       });
     }
@@ -549,6 +568,10 @@ export class IncrementalLatexEngine {
    */
   renderBlock(block: LatexBlock): string {
     return this.renderer.renderLatexBlock(block, this.preamble?.node ?? null);
+  }
+
+  renderBibliography(): string {
+    return this.renderer.renderBibliography();
   }
 
   /** Worker 是否可用于批量渲染 */
@@ -570,6 +593,7 @@ export class IncrementalLatexEngine {
       options: RENDER_OPTIONS,
       preamble: this.preamble?.node ?? null,
       sectionIndex: this.sectionIndex,
+      bibliography: this.bibliography,
       jobs: blocks.map<RenderJob>((b) => ({
         id: b.id,
         renderKey: b.renderKey,

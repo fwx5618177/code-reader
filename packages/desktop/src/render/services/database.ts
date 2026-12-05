@@ -5,6 +5,7 @@
 // ================================
 
 import type { RunResult, SqlStatement } from '../types/electron';
+import type { StorageWrite } from '../../shared/document-write';
 
 class DatabaseService {
   /** 共享的初始化过程：所有查询都先等待它，调用方不必关心初始化顺序；失败后允许重试 */
@@ -30,19 +31,21 @@ class DatabaseService {
   /**
    * Execute a write query
    */
-  async run(sql: string, params?: unknown[]): Promise<RunResult> {
+  async run(sql: string, params?: unknown[], write?: StorageWrite): Promise<RunResult> {
     await this.initialize();
-    const result = await window.electron.ipcRenderer.invoke('db:run', sql, params);
+    const args = write ? [sql, params, write] : [sql, params];
+    const result = await window.electron.ipcRenderer.invoke('db:run', ...args);
     return result as RunResult;
   }
 
   /**
    * 在同一个事务中依次执行多条写语句：任一失败则全部回滚，不会留下半完成的状态
    */
-  async transaction(statements: SqlStatement[]): Promise<RunResult[]> {
+  async transaction(statements: SqlStatement[], write?: StorageWrite): Promise<RunResult[]> {
     if (statements.length === 0) return [];
     await this.initialize();
-    const result = await window.electron.ipcRenderer.invoke('db:transaction', statements);
+    const args = write ? [statements, write] : [statements];
+    const result = await window.electron.ipcRenderer.invoke('db:transaction', ...args);
     return result as RunResult[];
   }
 

@@ -8,14 +8,16 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
 import JSZip from 'jszip';
 
-vi.mock('electron', () => ({ BrowserWindow: {}, dialog: {}, ipcMain: {}, shell: {}, app: { getPath: () => '' } }));
+const dialogs = vi.hoisted(() => ({ showOpenDialog: vi.fn(), handle: vi.fn() }));
+vi.mock('electron', () => ({ BrowserWindow: { fromWebContents: () => null }, dialog: { showOpenDialog: dialogs.showOpenDialog },
+  ipcMain: { handle: dialogs.handle }, shell: {}, app: { getPath: () => '' } }));
 vi.mock('better-sqlite3', () => ({ default: class {} }));
 vi.mock('../../workspace/workspace-manager', () => ({ getWorkspaceManager: () => ({}) }));
 vi.mock('../../database/sqlite', () => ({ getSQLiteService: () => ({}), SCHEMA_VERSION: 7 }));
 vi.mock('../../flush/window-flush', () => ({ flushWindows: vi.fn() }));
 vi.mock('../../agent/organize-schedule', () => ({ getOrganizeScheduler: () => ({}) }));
 
-import { extractZip, isInside, safeFileName, walkDirectory } from '../files';
+import { extractZip, isInside, registerTransferHandlers, safeFileName, walkDirectory } from '../files';
 import { rebaseAttachmentPath } from '../backup';
 
 const root = resolve(__dirname, '../../../../.test-transfer');
@@ -25,6 +27,7 @@ beforeAll(() => {
   mkdirSync(join(root, 'vault/.obsidian'), { recursive: true });
   mkdirSync(join(root, 'vault/笔记'), { recursive: true });
   writeFileSync(join(root, 'vault/笔记/a.md'), '# A');
+  writeFileSync(join(root, 'vault/笔记/b.tex'), '\\section{B}');
   writeFileSync(join(root, 'vault/图.png'), Buffer.from([1, 2, 3]));
   writeFileSync(join(root, 'vault/.obsidian/app.json'), '{}');
   writeFileSync(join(root, 'vault/.DS_Store'), '');
@@ -54,7 +57,33 @@ describe('walkDirectory', () => {
     expect(walkDirectory(join(root, 'vault'))).toEqual([
       { path: '图.png', size: 3 },
       { path: '笔记/a.md', size: Buffer.byteLength('# A'), text: '# A' },
+      { path: '笔记/b.tex', size: Buffer.byteLength('\\section{B}'), text: '\\section{B}' },
     ]);
+  });
+
+  it('选择 Obsidian 目录时单独读取日记设置，读取失败仍能取得笔记', async () => {
+    const source = join(root, 'vault');
+    const settings = join(source, '.obsidian/daily-notes.json');
+    dialogs.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [source] });
+    registerTransferHandlers();
+    const select = dialogs.handle.mock.calls.find(([channel]) => channel === 'transfer:pickImportSource')![1];
+    const finish = dialogs.handle.mock.calls.find(([channel]) => channel === 'transfer:finishImport')![1];
+    const event = { sender: {} };
+    const raw = '{"folder":"日记","format":"YYYY-MM-DD"}';
+    try {
+      writeFileSync(settings, raw);
+      const imported = await select(event, 'obsidian');
+      expect(imported.obsidianDailyNotes).toBe(raw);
+      expect(imported.files).toEqual(walkDirectory(source));
+      expect(imported.files.some(({ path }: { path: string }) => path.startsWith('.obsidian'))).toBe(false);
+      finish(event, imported.id);
+      writeFileSync(settings, ' '.repeat(64 * 1024 + 1));
+      const unreadable = await select(event, 'obsidian');
+      expect(unreadable.obsidianDailyNotes).toBeUndefined();
+      expect(unreadable.obsidianDailyNotesError).toContain('Obsidian 日记设置');
+      expect(unreadable.files).toEqual(imported.files);
+      finish(event, unreadable.id);
+    } finally { rmSync(settings, { force: true }); }
   });
 });
 

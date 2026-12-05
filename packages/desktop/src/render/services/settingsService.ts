@@ -32,6 +32,7 @@ function createDefaultSettings(dataPath: string): AppSettings {
 class SettingsService {
   private settings: AppSettings | null = null;
   private loading: Promise<AppSettings> | null = null;
+  private pending: Promise<unknown> = Promise.resolve();
 
   /** 应用数据目录（主进程 userData，settings.json 所在） */
   async getDataPath(): Promise<string> {
@@ -42,22 +43,41 @@ class SettingsService {
   async get(): Promise<AppSettings> {
     if (this.settings) return this.settings;
     if (!this.loading) {
-      this.loading = this.load().finally(() => {
+      this.loading = this.exclusive(async () => {
+        const { settings, exists } = await this.read();
+        if (!exists) await this.save(settings);
+        return (this.settings = settings);
+      }).finally(() => {
         this.loading = null;
       });
     }
     return this.loading;
   }
 
-  /** 更新设置并写回文件 */
-  async update(updates: Partial<AppSettings>): Promise<AppSettings> {
-    const current = await this.get();
-    this.settings = { ...current, ...updates };
-    await this.save(this.settings);
-    return this.settings;
+  async reload(): Promise<AppSettings> {
+    return this.exclusive(async () => (this.settings = (await this.read()).settings));
   }
 
-  private async load(): Promise<AppSettings> {
+  /** 以磁盘当前设置为基础提交增量，避免被其他窗口的旧快照覆盖。 */
+  async update(updates: Partial<AppSettings> | ((current: AppSettings) => Partial<AppSettings>)): Promise<AppSettings> {
+    return this.exclusive(async () => {
+      const { settings: current } = await this.read();
+      const patch = typeof updates === 'function' ? updates(current) : updates;
+      if (!Object.keys(patch).length) return (this.settings = current);
+      const next = { ...current, ...patch };
+      await this.save(next);
+      return (this.settings = next);
+    });
+  }
+
+  private async exclusive<T>(operation: () => Promise<T>): Promise<T> {
+    if (navigator.locks) return navigator.locks.request('code-reader:application-settings', operation);
+    const result = this.pending.then(operation);
+    this.pending = result.catch(() => undefined);
+    return result;
+  }
+
+  private async read(): Promise<{ settings: AppSettings; exists: boolean }> {
     const dataPath = await this.getDataPath();
     const path = `${dataPath}/${SETTINGS_FILENAME}`;
     const defaults = createDefaultSettings(dataPath);
@@ -67,21 +87,17 @@ class SettingsService {
       try {
         const raw = (await window.electron.ipcRenderer.invoke('read-file', path)) as string;
         // 合并默认值，兼容旧版本缺失的字段
-        this.settings = { ...defaults, ...(JSON.parse(raw) as Partial<AppSettings>) };
-        return this.settings;
+        return { settings: { ...defaults, ...(JSON.parse(raw) as Partial<AppSettings>) }, exists };
       } catch (error) {
         console.error('[Settings] 设置文件损坏，使用默认设置:', error);
       }
     }
 
-    this.settings = defaults;
-    await this.save(defaults);
-    return defaults;
+    return { settings: defaults, exists: false };
   }
 
   private async save(settings: AppSettings): Promise<void> {
-    const path = `${settings.dataPath}/${SETTINGS_FILENAME}`;
-    await window.electron.ipcRenderer.invoke('write-file', path, JSON.stringify(settings, null, 2));
+    await window.electron.ipcRenderer.invoke('write-app-settings', JSON.stringify(settings, null, 2));
   }
 }
 

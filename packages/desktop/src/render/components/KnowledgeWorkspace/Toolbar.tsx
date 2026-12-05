@@ -6,6 +6,7 @@ import React from 'react';
 import {
   ClipboardCheck,
   FolderTree,
+  Inbox,
   LayoutGrid,
   List as ListIcon,
   MessageSquare,
@@ -63,6 +64,8 @@ export interface ToolbarProps {
   prefs: WorkspacePrefs;
   onPrefsChange: (patch: Partial<WorkspacePrefs>) => void;
   onQuickCapture: () => void;
+  onBrowserClipper?: () => void;
+  browserClipCount?: number;
   /** 打开标签管理 */
   onManageTags: () => void;
   /** 整库自动归类正在执行 */
@@ -89,6 +92,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   prefs,
   onPrefsChange,
   onQuickCapture,
+  onBrowserClipper,
+  browserClipCount = 0,
   onManageTags,
   categorizing,
   pendingReviewCount,
@@ -188,6 +193,11 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <span className={styles.controlBadge}>{pendingReviewCount}</span>
           </button>
         )}
+
+        {onBrowserClipper && <button type="button" className={styles.control} onClick={onBrowserClipper} aria-label="网页剪藏">
+          <Inbox size={14} />网页剪藏
+          {browserClipCount > 0 && <span className={styles.controlBadge}>{browserClipCount}</span>}
+        </button>}
 
         <button type="button" className={styles.primaryButton} onClick={onQuickCapture}>
           <Plus size={14} />

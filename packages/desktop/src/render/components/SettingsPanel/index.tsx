@@ -41,9 +41,10 @@ import {
   type AIProviderView,
 } from '../../services/aiConfigService';
 import { settingsService } from '../../services/settingsService';
-import { pluginService } from '../../services/pluginService';
+import { ShortcutsSettings } from './ShortcutsSettings';
 import { ThemeSettings } from '../ThemeSettings';
 import { SettingSelect, SettingToggle } from './SettingControls';
+import type { PagePreviewMode } from '../../lib/links/page-preview';
 import { SpellCheckSettings } from './SpellCheckSettings';
 import { PluginSettings } from './PluginSettings';
 import { WorkspaceSettings } from './WorkspaceSettings';
@@ -73,6 +74,9 @@ type SettingsTab =
 interface SettingsPanelProps {
   isOpen: boolean;
   onClose: () => void;
+  pagePreviewMode: PagePreviewMode;
+  onPagePreviewModeChange: (mode: PagePreviewMode) => void;
+  obsidianMigration?: React.ReactNode;
 }
 
 /** 自动处理开关，归属应用设置（AppSettings），由知识库在新增条目时据此创建处理任务 */
@@ -87,7 +91,7 @@ function toErrorMessage(error: unknown): string {
 // SettingsPanel 组件
 // ================================
 
-const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose }) => {
+const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, pagePreviewMode, onPagePreviewModeChange, obsidianMigration }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('ai');
   const aiConfig = useSyncExternalStore(aiConfigService.subscribe, aiConfigService.getSnapshot);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
@@ -259,17 +263,25 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose }) => {
 
             {!isLoading && activeTab === 'appearance' && <AppearanceSettingsTab />}
 
-            {!isLoading && activeTab === 'editor' && <SpellCheckSettings />}
+            {!isLoading && activeTab === 'editor' && <>
+              <SettingSelect label="链接预览" description="编辑正文时，先按住 Command 或 Ctrl，再悬停在链接上。"
+                value={pagePreviewMode} options={[
+                  { value: 'hover', label: '悬停预览' },
+                  { value: 'modifier', label: '按住 Command 或 Ctrl 才预览' },
+                  { value: 'off', label: '关闭' },
+                ]} onChange={(value) => onPagePreviewModeChange(value as PagePreviewMode)} />
+              <SpellCheckSettings />
+            </>}
 
             {!isLoading && activeTab === 'versions' && <VersionRetentionSettings />}
 
-            {!isLoading && activeTab === 'data' && <DataSettings />}
+            {!isLoading && activeTab === 'data' && <><DataSettings />{obsidianMigration}</>}
 
             {!isLoading && activeTab === 'sync' && <SyncSettings />}
 
             {!isLoading && activeTab === 'plugins' && <PluginSettings />}
 
-            {!isLoading && activeTab === 'shortcuts' && <ShortcutsSettingsTab />}
+            {!isLoading && activeTab === 'shortcuts' && <ShortcutsSettings />}
           </div>
         </div>
 
@@ -515,69 +527,6 @@ const AppearanceSettingsTab: React.FC = () => {
   return (
     <div className={styles.settingsTab}>
       <ThemeSettings />
-    </div>
-  );
-};
-
-// ================================
-// 快捷键设置标签页
-// ================================
-
-const ShortcutsSettingsTab: React.FC = () => {
-  const { keybindings } = useSyncExternalStore(pluginService.subscribe, pluginService.getSnapshot).contributions;
-  const shortcuts = [
-    { action: '快速输入', shortcut: '⌘ N' },
-    { action: '全局搜索', shortcut: '⌘ P' },
-    { action: '命令面板（插件命令）', shortcut: '⌘ ⇧ P' },
-    { action: '切换侧边栏', shortcut: '⌘ B' },
-    { action: '知识库模式', shortcut: '⌘ 1' },
-    { action: '写作模式', shortcut: '⌘ 2' },
-    { action: '阅读模式', shortcut: '⌘ 3' },
-    { action: '专注模式', shortcut: '⌘ ⇧ F' },
-    { action: '设置', shortcut: '⌘ ,' },
-  ];
-
-  return (
-    <div className={styles.settingsTab}>
-      <div className={styles.section}>
-        <h3 className={styles.sectionTitle}>键盘快捷键</h3>
-        <p className={styles.sectionDescription}>查看和自定义键盘快捷键</p>
-
-        <div className={styles.shortcutsList}>
-          {shortcuts.map((item) => (
-            <div key={item.action} className={styles.shortcutItem}>
-              <span className={styles.shortcutAction}>{item.action}</span>
-              <kbd className={styles.shortcutKey}>{item.shortcut}</kbd>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className={styles.section}>
-        <h3 className={styles.sectionTitle}>插件快捷键</h3>
-        <p className={styles.sectionDescription}>
-          已启用插件在 manifest 中声明的快捷键。与应用快捷键相同、或已被其他插件占用的组合不会生效
-        </p>
-        {keybindings.length === 0 ? (
-          <p className={styles.sectionDescription}>没有插件快捷键</p>
-        ) : (
-          <div className={styles.shortcutsList}>
-            {keybindings.map((item) => (
-              <div
-                key={`${item.pluginId}.${item.binding.command}.${item.label}`}
-                className={styles.shortcutItem}
-                title={item.conflict ?? undefined}
-              >
-                <span className={styles.shortcutAction}>
-                  {item.commandTitle}（{item.pluginName}）
-                  {item.conflict && <span className={styles.shortcutConflict}>{item.conflict}</span>}
-                </span>
-                <kbd className={styles.shortcutKey}>{item.label}</kbd>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
     </div>
   );
 };

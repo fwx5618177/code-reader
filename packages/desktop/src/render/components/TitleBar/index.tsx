@@ -5,6 +5,8 @@
 
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   Minus,
   Square,
   X,
@@ -18,6 +20,8 @@ import {
 import { AppMode, APP_MODE_CONFIGS } from '../../types/app-modes';
 import Tooltip from '../Tooltip';
 import WorkspaceSelector from '../WorkspaceSelector';
+import { useShortcutLabels } from '../../hooks/useShortcutLabels';
+import type { NavigationControls } from '../../hooks/useNavigationHistory';
 import styles from './TitleBar.module.scss';
 
 // ================================
@@ -39,6 +43,7 @@ interface TitleBarProps {
   onEnterFocusMode?: () => void;
   /** 是否处于专注模式 */
   isInFocusMode?: boolean;
+  navigation?: NavigationControls;
 }
 
 // ================================
@@ -49,7 +54,6 @@ interface ModeTabConfig {
   mode: AppMode;
   label: string;
   icon: React.ReactNode;
-  shortcut: string;
 }
 
 const MODE_TABS: ModeTabConfig[] = [
@@ -57,19 +61,16 @@ const MODE_TABS: ModeTabConfig[] = [
     mode: 'knowledge',
     label: '知识库',
     icon: <Brain size={14} />,
-    shortcut: '⌘1',
   },
   {
     mode: 'writing',
     label: '写作',
     icon: <PenTool size={14} />,
-    shortcut: '⌘2',
   },
   {
     mode: 'reading',
     label: '阅读',
     icon: <BookOpen size={14} />,
-    shortcut: '⌘3',
   },
 ];
 
@@ -85,7 +86,9 @@ const TitleBar: React.FC<TitleBarProps> = ({
   onModeChange,
   onEnterFocusMode,
   isInFocusMode = false,
+  navigation,
 }) => {
+  const shortcuts = useShortcutLabels();
   const [isMaximized, setIsMaximized] = useState(false);
   const [isFocused, setIsFocused] = useState(true);
   const platform = window.electron?.platform || 'darwin';
@@ -154,8 +157,14 @@ const TitleBar: React.FC<TitleBarProps> = ({
       {/* 左侧区域 - 知识库选择与搜索 */}
       <div className={styles.left}>
         <WorkspaceSelector />
+        {navigation && <div className={styles.navigation} role="group" aria-label="导航历史">
+          <button type="button" className={styles.navButton} aria-label="导航后退" disabled={!navigation.back}
+            title={navigation.back ? `后退到 ${navigation.back}` : '导航后退'} onClick={() => navigation.go(-1)}><ArrowLeft /></button>
+          <button type="button" className={styles.navButton} aria-label="导航前进" disabled={!navigation.forward}
+            title={navigation.forward ? `前进到 ${navigation.forward}` : '导航前进'} onClick={() => navigation.go(1)}><ArrowRight /></button>
+        </div>}
         {onOpenSearch && (
-          <Tooltip content="搜索" shortcut="⌘P" position="bottom">
+          <Tooltip content="搜索" shortcut={shortcuts.search} position="bottom">
             <button className={`${styles.button} ${styles.searchBtn}`} onClick={onOpenSearch}>
               <Search size={14} />
             </button>
@@ -171,7 +180,7 @@ const TitleBar: React.FC<TitleBarProps> = ({
               <Tooltip
                 key={tab.mode}
                 content={APP_MODE_CONFIGS[tab.mode].nameCN}
-                shortcut={tab.shortcut}
+                shortcut={shortcuts[tab.mode]}
                 position="bottom"
                 delay={400}
               >
@@ -202,7 +211,7 @@ const TitleBar: React.FC<TitleBarProps> = ({
       <div className={styles.right}>
         {/* 专注模式按钮 */}
         {onEnterFocusMode && currentMode === 'writing' && !isInFocusMode && (
-          <Tooltip content="专注模式" shortcut="⌘⇧F" position="bottom">
+          <Tooltip content="专注模式" shortcut={shortcuts.focus} position="bottom">
             <button
               className={`${styles.button} ${styles.focusBtn}`}
               onClick={onEnterFocusMode}

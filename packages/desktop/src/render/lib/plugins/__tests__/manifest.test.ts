@@ -212,6 +212,8 @@ describe('validateManifest 贡献点与生命周期', () => {
     expect(config({ type: 'number', default: 0, minimum: 1 })[0]).toContain('超出');
     expect(config({ type: 'string', default: '', minimum: 1 })[0]).toContain('只适用于 number');
     expect(config({ type: 'string', default: 'a', enum: ['a'], enumDescriptions: ['x', 'y'] })[0]).toContain('等长');
+    expect(config({ type: 'number', default: 1, sync: 'true' })[0]).toContain('sync 必须是布尔值');
+    expect(config({ type: 'number', default: 1, sync: true })).toEqual([]);
   });
 
   it('依赖：版本范围合法、不能依赖自己或重复', () => {

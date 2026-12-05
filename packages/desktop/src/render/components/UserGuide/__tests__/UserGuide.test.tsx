@@ -14,7 +14,7 @@ import UserGuide from '..';
 const openExternal = vi.hoisted(() => vi.fn());
 vi.mock('../../ReadingWorkspace/system', () => ({ openExternal }));
 
-const GUIDE = readFileSync(resolve(__dirname, '../../../../../../../docs/USER_GUIDE.md'), 'utf8');
+const GUIDE = readFileSync(resolve(__dirname, '../../../../../../../docs/01-USER_GUIDE.md'), 'utf8');
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
@@ -63,7 +63,7 @@ describe('guideOutline', () => {
   });
 });
 
-describe('docs/USER_GUIDE.md', () => {
+describe('docs/01-USER_GUIDE.md', () => {
   it('每个站内链接 [..](#锚点) 都对应一个标题', () => {
     const { headings } = renderContentToHtml(GUIDE, 'markdown');
     const anchors = anchorIndex(headings);

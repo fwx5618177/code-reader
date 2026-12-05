@@ -24,7 +24,7 @@
     "test:writing": "vitest run --reporter=verbose src/render/lib/writing",
     "e2e": "vite build && node e2e/run.mjs",
     "typecheck": "tsc --noEmit",
-    "plugin-tools": "esbuild scripts/plugin-tools.ts --bundle --platform=node --format=esm --packages=external --outfile=scripts/.plugin-tools.mjs --log-level=warning && node scripts/.plugin-tools.mjs"
+    "plugin-tools": "node scripts/plugin-tools-runner.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.30.0",
@@ -35,9 +35,13 @@
     "@code-reader/fuzzy-match-algorithm": "workspace:*",
     "@code-reader/markdown-parser": "workspace:*",
     "@code-reader/plugin-system": "workspace:*",
+    "@code-reader/reading-formats": "workspace:*",
     "@code-reader/search-service": "workspace:*",
     "@code-reader/syntax-parser": "workspace:*",
     "@code-reader/text-buffer": "workspace:*",
+    "@code-reader/vault-search": "workspace:*",
+    "@code-reader/vault-sync": "workspace:*",
+    "@code-reader/vault-views": "workspace:*",
     "@codemirror/autocomplete": "^6.16.0",
     "@codemirror/commands": "^6.5.0",
     "@codemirror/lang-cpp": "^6.0.2",
@@ -87,7 +91,8 @@
     "react-dom": "^18.2.0",
     "react-window": "^2.2.3",
     "tesseract.js": "5.1.1",
-    "uuid": "^10.0.0"
+    "uuid": "^10.0.0",
+    "yaml": "^2"
   },
   "devDependencies": {
     "@code-reader/test-support": "workspace:*",

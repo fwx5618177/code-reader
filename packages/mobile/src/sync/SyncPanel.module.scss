@@ -1,0 +1,45 @@
+.panel {
+  display: grid;
+  gap: 13px;
+  width: min(100%, 27rem);
+  max-height: 95%;
+  overflow: auto;
+  padding: 16px;
+  border-radius: 17px;
+  background: var(--surface);
+}
+
+.heading { display: flex; align-items: center; justify-content: space-between; }
+.heading h2 { margin: 0; font-size: 1.13rem; }
+.description, .error { margin: 0; color: var(--muted); line-height: 1.5; font-size: .9rem; }
+.error { color: var(--warning); overflow-wrap: anywhere; }
+.folder { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; margin: 0; line-height: 1.5; }
+.folder dt { color: var(--muted); font-size: .88rem; }
+.folder dd { margin: 0; overflow-wrap: anywhere; font-weight: 650; }
+.form { display: grid; gap: 10px; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.modes button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); }
+.password { display: grid; gap: 6px; font-size: .9rem; color: var(--muted); }
+.password input { border: 1px solid var(--line); border-radius: 9px; padding: 0 10px; min-height: 44px; min-width: 0; font-size: 1rem; background: var(--page); color: var(--text); }
+.scopeFolders { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; min-width: 0; resize: vertical; font: inherit; background: var(--page); color: var(--text); }
+.appearanceSelect { border: 1px solid var(--line); border-radius: 9px; padding: 0 8px; min-height: 44px; font: inherit; background: var(--page); color: var(--text); }
+.toggle { display: flex; align-items: center; min-height: 35px; gap: 7px; font-size: .91rem; }
+.toggle input { width: 17px; height: 17px; accent-color: var(--accent); }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.report { padding: 10px; background: var(--raise); line-height: 1.55; border-radius: 9px; font-size: .88rem; overflow-wrap: anywhere; }
+.report p { margin: 0; }
+.report ul { margin: 5px 0 0; }
+
+.account { display: grid; gap: 12px; border: 1px solid var(--line); padding: 12px; border-radius: 10px; }
+.account h3, .accountName { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.accountList { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.accountList button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); }
+.device { display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.device button { flex-shrink: 0; }
+
+.historyList { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.historyList button { display: grid; gap: 4px; width: 100%; justify-items: start; text-align: left; overflow-wrap: anywhere; }
+.historyList span { color: var(--muted); font-size: .85rem; }
+.historyPath { overflow-wrap: anywhere; }
+.historyText { margin: 0; padding: 10px; max-height: 42vh; overflow: auto; background: var(--raise); border-radius: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.historyImage { display: block; max-width: 100%; max-height: 42vh; object-fit: contain; }

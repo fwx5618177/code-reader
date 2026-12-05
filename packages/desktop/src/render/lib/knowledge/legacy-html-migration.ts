@@ -17,12 +17,13 @@ import { formatForFileType, isLegacyHtml, parseLegacyHtml, serializeContent } fr
  */
 export async function migrateLegacyHtmlNotes(): Promise<number> {
   const rows = await databaseService.all<{ id: string; title: string; content: string }>(
-    `SELECT id, title, content FROM knowledge_items WHERE type = 'note' AND is_deleted = 0 AND ltrim(content) LIKE '<%'`
+    `SELECT id, title, content FROM knowledge_items WHERE type = 'note' AND is_deleted = 0 AND ltrim(content) LIKE '<%'
+     AND NOT EXISTS (SELECT 1 FROM vault_documents WHERE item_id = knowledge_items.id)`
   );
   const statements = rows.flatMap(({ id, title, content }) => {
     const fileType = getFileTypeId(title);
     // LaTeX 文档的正文就是源码，不是旧版 HTML
-    if (fileType === 'latex' || !isLegacyHtml(content)) return [];
+    if (fileType === 'latex' || fileType === 'canvas' || fileType === 'base' || !isLegacyHtml(content)) return [];
     const converted = serializeContent(parseLegacyHtml(content), formatForFileType(fileType));
     return [
       {

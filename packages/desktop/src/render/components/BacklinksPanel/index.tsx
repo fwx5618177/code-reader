@@ -52,7 +52,7 @@ const BacklinksPanel: React.FC<BacklinksPanelProps> = ({
   const backlinks = useMemo(() => linkIndex.backlinks(item.id), [linkIndex, item.id]);
 
   // 块引用指向的块文本（块 ID → 文本）
-  const linkResolver = useLinkResolver();
+  const linkResolver = useLinkResolver(item.id);
   const blockTexts = useMemo(() => {
     if (!backlinks.some((link) => link.blockId)) return new Map<string, string>();
     const blocks = linkResolver?.blocks(item.title) ?? [];
@@ -62,7 +62,7 @@ const BacklinksPanel: React.FC<BacklinksPanelProps> = ({
   const outgoing = useMemo(() => {
     const seen = new Set<string>();
     return linkIndex.outgoingLinks(item.id).filter((link) => {
-      const key = link.target.toLowerCase();
+      const key = link.canvasFile ? link.target : link.target.toLowerCase();
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -135,6 +135,7 @@ const BacklinksPanel: React.FC<BacklinksPanelProps> = ({
                   <button
                     type="button"
                     className={styles.entry}
+                    data-page-preview-item={link.sourceId}
                     onClick={() => onOpenItem(link.sourceId)}
                   >
                     <span className={styles.entryTitle}>{link.sourceTitle}</span>
@@ -159,13 +160,15 @@ const BacklinksPanel: React.FC<BacklinksPanelProps> = ({
           ) : (
             <ul className={styles.list}>
               {outgoing.map((link) => {
-                const target = linkIndex.resolve(link.target);
+                const target = linkIndex.resolveReference(link, item.id);
                 return (
                   <li key={link.target}>
                     {target ? (
                       <button
                         type="button"
                         className={styles.entry}
+                        data-page-preview-item={target.id}
+                        data-page-preview-heading={link.heading ?? undefined}
                         onClick={() => onOpenItem(target.id)}
                       >
                         <span className={styles.entryTitle}>{displayTitle(target.title)}</span>
@@ -173,6 +176,8 @@ const BacklinksPanel: React.FC<BacklinksPanelProps> = ({
                           <span className={styles.entryContext}>显示为「{link.alias}」</span>
                         )}
                       </button>
+                    ) : link.canvasFile ? (
+                      <span className={`${styles.entry} ${styles.unresolved}`}>{link.target} · 文件不存在</span>
                     ) : (
                       <button
                         type="button"
@@ -202,6 +207,7 @@ const BacklinksPanel: React.FC<BacklinksPanelProps> = ({
                   <button
                     type="button"
                     className={styles.entry}
+                    data-page-preview-item={mention.id}
                     onClick={() => onOpenItem(mention.id)}
                   >
                     <span className={styles.entryTitle}>{mention.title}</span>

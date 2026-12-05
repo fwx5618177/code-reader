@@ -5,6 +5,7 @@
 // ================================
 
 import { databaseService } from '../../services/database';
+import type { DocumentWrite } from '../../../shared/document-write';
 import { documentRepository } from './repository';
 import {
   Document,
@@ -70,10 +71,10 @@ class DocumentService {
   /**
    * Save/update a document
    */
-  async saveDocument(id: string, input: UpdateDocumentInput): Promise<Document | null> {
+  async saveDocument(id: string, input: UpdateDocumentInput, base?: Omit<DocumentWrite, 'itemId'>): Promise<Document | null> {
     await this.initialize();
 
-    const success = await documentRepository.update(id, input);
+    const success = await documentRepository.update(id, input, base);
 
     if (!success) {
       console.error('[DocumentService] Failed to save document:', id);
@@ -92,11 +93,11 @@ class DocumentService {
   async deleteDocument(id: string): Promise<boolean> {
     await this.initialize();
 
-    // 先销毁托管编辑实例：取消排队中的自动保存，仍挂着该文档的编辑栏不再写入
-    getEditorManager().forceDestroy(id);
     const success = await documentRepository.delete(id);
 
     if (success) {
+      // 删除成功后才取消排队中的保存，磁盘拒绝删除时保留正在编辑的草稿。
+      getEditorManager().forceDestroy(id);
       console.log('[DocumentService] Document deleted:', id);
     }
 

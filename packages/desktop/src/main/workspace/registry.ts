@@ -4,7 +4,7 @@
 // 注册表只保存元数据，路径由 id 推导，避免 userData 迁移后绝对路径失效
 // ================================
 
-import { join, relative, isAbsolute } from 'path';
+import { basename, join, relative, isAbsolute } from 'path';
 
 /** 默认知识库：沿用升级前的数据位置（userData 根目录），不搬动用户已有数据 */
 export const DEFAULT_WORKSPACE_ID = 'default';
@@ -30,6 +30,8 @@ export interface WorkspaceEntry {
   createdAt: string;
   /** 从未打开过时为 null */
   lastOpenedAt: string | null;
+  /** 文件夹知识库的原始目录；应用数据仍存放在自己的目录内 */
+  folderPath?: string;
 }
 
 export interface WorkspaceRegistry {
@@ -129,6 +131,9 @@ function parseEntry(value: unknown, now: string): WorkspaceEntry | null {
     color: isWorkspaceColor(raw.color) ? raw.color : 'accent',
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : now,
     lastOpenedAt: typeof raw.lastOpenedAt === 'string' ? raw.lastOpenedAt : null,
+    ...(raw.id !== DEFAULT_WORKSPACE_ID && typeof raw.folderPath === 'string' && isAbsolute(raw.folderPath)
+      ? { folderPath: raw.folderPath }
+      : {}),
   };
 }
 
@@ -218,6 +223,24 @@ export function addWorkspace(
     lastOpenedAt: null,
   };
   return { registry: { ...registry, workspaces: [...registry.workspaces, entry] }, entry };
+}
+
+/** 源目录由主进程文件选择器提供，调用方已经解析为真实绝对路径。 */
+export function addFolderWorkspace(registry: WorkspaceRegistry, folderPath: string, id: string, now: string) {
+  if (!isAbsolute(folderPath)) throw new Error('请选择知识库目录');
+  const existing = registry.workspaces.find((workspace) => workspace.folderPath === folderPath);
+  if (existing) return { registry, entry: existing };
+
+  const stem = basename(folderPath).trim().slice(0, WORKSPACE_NAME_MAX_LENGTH) || '文件夹知识库';
+  const used = new Set(registry.workspaces.map(({ name }) => name.toLowerCase()));
+  let name = stem;
+  for (let serial = 2; used.has(name.toLowerCase()); serial++) {
+    const suffix = ` (${serial})`;
+    name = stem.slice(0, WORKSPACE_NAME_MAX_LENGTH - suffix.length) + suffix;
+  }
+  const { entry } = addWorkspace(registry, { name, color: 'accent' }, id, now);
+  const linked = { ...entry, folderPath };
+  return { registry: { ...registry, workspaces: [...registry.workspaces, linked] }, entry: linked };
 }
 
 /** 修改名称与颜色 */

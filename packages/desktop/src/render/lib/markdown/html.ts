@@ -5,15 +5,17 @@
 // ================================
 
 import { DOMSerializer, type Node as PMNode } from 'prosemirror-model';
+import { vaultWikiTarget } from '@code-reader/reading-formats/vault-path';
+import type { AdvancedBasePreview, BasePreview } from '../bases/base-preview';
 import { renderMath } from '../math';
 import { collectAbbreviations, wrapAbbreviations } from './abbreviations';
 import { numberFootnotes } from './footnotes';
 import { blockRefId, collectDocBlocks, extractBlock, findBlockInDoc, stripBlockMarker } from './block-ref';
 import { extractHeadings, extractSection } from './extract';
-import { parseContent, type ContentFormat } from './parser';
+import { isLegacyHtml, parseContent, type ContentFormat } from './parser';
 import { markdownSchema } from './schema';
 import { embedKey, findHeadingIndex, wikiLinkRef, wikiLinkRefOf, type WikiLinkParts } from './wiki-link';
-import { MEDIA_SRC_ATTR, localMediaTarget, type MediaKind } from './media';
+import { MEDIA_SRC_ATTR, localMediaPath, localMediaTarget, type MediaKind } from './media';
 
 /** 渲染后的标题（用于目录） */
 export interface RenderedHeading {
@@ -27,11 +29,13 @@ export interface RenderedHeading {
 export interface RenderedDocument {
   html: string;
   headings: RenderedHeading[];
+  baseLayouts?: readonly AdvancedBasePreview[];
 }
 
 /** 可嵌入的文档内容 */
 export interface NoteEmbedSource {
   kind: 'note';
+  id?: string;
   /** 条目标题（循环检测以此为键） */
   title: string;
   content: string;
@@ -45,23 +49,33 @@ export interface MediaEmbedSource {
   title: string;
   filePath: string;
   mimeType?: string;
+  revision?: string;
 }
 
-export type EmbedSource = NoteEmbedSource | MediaEmbedSource;
+export type EmbedSource = NoteEmbedSource | MediaEmbedSource | { kind: 'document' } |
+  { kind: 'base'; preview: (view: string | null) => BasePreview };
 
 /** 按链接目标查找嵌入内容；目标不存在时返回 null */
-export type EmbedResolver = (target: string) => EmbedSource | null;
+export type EmbedResolver = (target: string, sourceId?: string, markdownPath?: string) => EmbedSource | null;
+export type InlineBaseResolver = (source: string, sourceId?: string) => BasePreview;
+type RegisterBaseLayout = (element: HTMLElement, preview: AdvancedBasePreview) => void;
 
 /** 嵌入渲染的宿主上下文 */
 export interface EmbedHost {
   resolveEmbed?: EmbedResolver;
+  resolveInlineBase?: InlineBaseResolver;
+  registerBaseLayout?: RegisterBaseLayout;
+  queryBlocks?: boolean;
   /** 宿主文档：![[#标题]] 指向它，并作为循环检测的起点 */
   self: NoteEmbedSource;
 }
 
 /** 渲染选项 */
 export interface RenderOptions {
+  legacyHtml?: boolean;
   resolveEmbed?: EmbedResolver;
+  resolveInlineBase?: InlineBaseResolver;
+  queryBlocks?: boolean;
   /** 当前文档标题（用于循环检测） */
   title?: string;
 }
@@ -73,6 +87,12 @@ export const MAX_EMBED_DEPTH = 4;
 export const EMBED_MEDIA_PATH_ATTR = 'data-embed-path';
 export const EMBED_MEDIA_MIME_ATTR = 'data-embed-mime';
 
+export function setMediaFileAttributes(element: HTMLElement, source: MediaEmbedSource): void {
+  element.setAttribute(EMBED_MEDIA_PATH_ATTR, source.filePath);
+  if (source.mimeType) element.setAttribute(EMBED_MEDIA_MIME_ATTR, source.mimeType);
+  if (source.revision) element.dataset.embedRevision = source.revision;
+}
+
 /** 带块 ID 的元素属性（顶层文档中同时获得 block-<id> 锚点） */
 const BLOCK_ID_ATTR = 'data-block-id';
 
@@ -83,15 +103,18 @@ function blockAnchorId(id: string): string {
 
 interface EmbedContext {
   resolve: EmbedResolver | undefined;
+  resolveInlineBase: InlineBaseResolver | undefined;
+  registerBaseLayout: RegisterBaseLayout | undefined;
   self: NoteEmbedSource;
+  queryBlocks: boolean;
   depth: number;
   visited: ReadonlySet<string>;
 }
 
 /** 文档节点 → DOM，公式节点替换为自研渲染器的输出，块 ID 标记转为块元素上的属性 */
-function renderNodes(doc: PMNode): HTMLElement {
+function renderNodes(doc: PMNode, queryBlocks = false, serializer = DOMSerializer.fromSchema(markdownSchema)): HTMLElement {
   const container = document.createElement('div');
-  container.appendChild(DOMSerializer.fromSchema(markdownSchema).serializeFragment(doc.content));
+  container.appendChild(serializer.serializeFragment(doc.content));
   // 段落与标题元素按文档顺序对应块的 anchorIndex（在公式替换前收集）
   const anchors = container.querySelectorAll<HTMLElement>('p, h1, h2, h3, h4, h5, h6');
 
@@ -114,6 +137,15 @@ function renderNodes(doc: PMNode): HTMLElement {
   });
 
   applyBlockMarkers(doc, anchors);
+  if (queryBlocks) {
+    for (const block of container.querySelectorAll<HTMLElement>('pre[data-language="query" i]')) {
+      const placeholder = document.createElement('div');
+      placeholder.dataset.vaultQuery = block.textContent?.trim() ?? '';
+      const blockId = block.getAttribute(BLOCK_ID_ATTR);
+      if (blockId) placeholder.setAttribute(BLOCK_ID_ATTR, blockId);
+      block.replaceWith(placeholder);
+    }
+  }
   wrapAbbreviations(container, collectAbbreviations(doc));
   numberFootnoteElements(container, doc);
   describeFootnoteRefs(container);
@@ -190,21 +222,20 @@ export function createMediaElement(source: MediaEmbedSource, label: string): HTM
     element.setAttribute('preload', 'metadata');
     element.setAttribute('aria-label', label);
   }
-  element.setAttribute(EMBED_MEDIA_PATH_ATTR, source.filePath);
-  if (source.mimeType) element.setAttribute(EMBED_MEDIA_MIME_ATTR, source.mimeType);
+  setMediaFileAttributes(element, source);
   return element;
 }
 
 /**
  * 正文中 ![](本地文件) 的媒体：按文件名在知识库中查找附件，找到后记下文件路径供组件层加载，找不到时显示提示
  */
-function resolveLocalMedia(container: HTMLElement, resolve: EmbedResolver | undefined): void {
+function resolveLocalMedia(container: HTMLElement, resolve: EmbedResolver | undefined, sourceId?: string): void {
   container.querySelectorAll<HTMLElement>(`[${MEDIA_SRC_ATTR}]:not([src])`).forEach((element) => {
-    const target = localMediaTarget(element.getAttribute(MEDIA_SRC_ATTR) ?? '');
-    const source = target ? resolve?.(target) : null;
+    const path = element.getAttribute(MEDIA_SRC_ATTR) ?? '';
+    const target = localMediaTarget(path);
+    const source = target ? resolve?.(target, sourceId, localMediaPath(path)) : null;
     if (source?.kind === 'media') {
-      element.setAttribute(EMBED_MEDIA_PATH_ATTR, source.filePath);
-      if (source.mimeType) element.setAttribute(EMBED_MEDIA_MIME_ATTR, source.mimeType);
+      setMediaFileAttributes(element, source);
     } else {
       element.replaceWith(embedNotice(`未找到附件「${target}」`));
     }
@@ -212,11 +243,97 @@ function resolveLocalMedia(container: HTMLElement, resolve: EmbedResolver | unde
 }
 
 /** 渲染一个嵌入：标题链接 + 只读内容 */
+function renderBasePreview(view: BasePreview, register?: RegisterBaseLayout): HTMLElement {
+  const container = document.createElement('div');
+  container.className = 'wiki-embed-base';
+  container.dataset.baseEmbed = view.layout;
+  let body = container;
+  if (view.advanced && register) {
+    const slot = document.createElement('div');
+    slot.className = 'wiki-base-live';
+    register(slot, view.advanced);
+    body = document.createElement('div');
+    body.className = 'wiki-base-fallback';
+    container.append(slot, body);
+  }
+  if (view.warning) body.appendChild(embedNotice(view.warning));
+  const cell = (row: { path: string; cells: string[] }, index: number): HTMLElement => {
+    if (index === view.linkColumn && row.path) {
+      const anchor = document.createElement('a');
+      anchor.href = '#';
+      anchor.dataset.wikiTarget = vaultWikiTarget(row.path);
+      anchor.textContent = row.cells[index] ?? '';
+      return anchor;
+    }
+    const label = document.createElement('span');
+    label.textContent = row.cells[index] ?? '';
+    return label;
+  };
+  for (const group of view.groups) {
+    if (group.title) {
+      const heading = document.createElement('p');
+      heading.className = 'wiki-base-group';
+      heading.textContent = group.title;
+      body.appendChild(heading);
+    }
+    if (view.layout === 'table') {
+      const table = document.createElement('table');
+      const header = table.createTHead().insertRow();
+      for (const title of view.columns) {
+        const th = document.createElement('th');
+        th.scope = 'col';
+        th.textContent = title;
+        header.appendChild(th);
+      }
+      const body = table.createTBody();
+      for (const entry of group.rows) {
+        const row = body.insertRow();
+        view.columns.forEach((_title, index) => row.insertCell().appendChild(cell(entry, index)));
+      }
+      body.appendChild(table);
+    } else {
+      const cards = document.createElement('div');
+      cards.className = 'wiki-base-cards';
+      for (const entry of group.rows) {
+        const dl = document.createElement('dl');
+        view.columns.forEach((title, index) => {
+          const term = document.createElement('dt');
+          term.textContent = title;
+          const value = document.createElement('dd');
+          value.appendChild(cell(entry, index));
+          dl.append(term, value);
+        });
+        cards.appendChild(dl);
+      }
+      body.appendChild(cards);
+    }
+  }
+  if (!view.shown) body.appendChild(embedNotice('没有符合筛选条件的文件'));
+  if (view.shown < view.total) container.appendChild(embedNotice(`显示前 ${view.shown} 个，共 ${view.total} 个文件`));
+  return container;
+}
+
+function expandInlineBases(container: HTMLElement, ctx: EmbedContext): void {
+  if (!ctx.resolveInlineBase) return;
+  for (const block of container.querySelectorAll<HTMLElement>('pre[data-language="base" i]')) {
+    try {
+      const rendered = renderBasePreview(ctx.resolveInlineBase(block.textContent ?? '', ctx.self.id), ctx.registerBaseLayout);
+      for (const attribute of [BLOCK_ID_ATTR, 'id']) {
+        const value = block.getAttribute(attribute);
+        if (value !== null) rendered.setAttribute(attribute, value);
+      }
+      block.replaceWith(rendered);
+    } catch (error) {
+      block.before(embedNotice(error instanceof Error ? error.message : String(error)));
+    }
+  }
+}
+
 function renderEmbed(parts: WikiLinkParts, ctx: EmbedContext): HTMLElement {
   const wrapper = document.createElement('div');
   wrapper.className = 'wiki-embed';
   const ref = wikiLinkRef(parts.target, parts.heading);
-  const source = parts.target ? (ctx.resolve?.(parts.target) ?? null) : ctx.self;
+  const source = parts.target ? (ctx.resolve?.(parts.target, ctx.self.id) ?? null) : ctx.self;
 
   if (source?.kind === 'media') {
     const media = createMediaElement(source, parts.alias || source.title);
@@ -235,6 +352,16 @@ function renderEmbed(parts: WikiLinkParts, ctx: EmbedContext): HTMLElement {
 
   if (!source) {
     wrapper.appendChild(embedNotice(`未找到「${parts.target}」`));
+    return wrapper;
+  }
+  if (source.kind === 'document') return wrapper;
+  if (source.kind === 'base') {
+    title.href = '#';
+    try {
+      wrapper.appendChild(renderBasePreview(source.preview(parts.heading), ctx.registerBaseLayout));
+    } catch (error) {
+      wrapper.appendChild(embedNotice(error instanceof Error ? error.message : String(error)));
+    }
     return wrapper;
   }
   const key = embedKey(source.title, parts.heading);
@@ -262,14 +389,19 @@ function renderEmbed(parts: WikiLinkParts, ctx: EmbedContext): HTMLElement {
     return wrapper;
   }
 
-  const body = renderNodes(parseContent(content, source.format));
-  resolveLocalMedia(body, ctx.resolve);
-  expandEmbeds(body, {
-    resolve: ctx.resolve,
+  const body = renderNodes(parseContent(content, source.format), ctx.queryBlocks && source.format === 'markdown' && !isLegacyHtml(content));
+  // 普通相对链接仍以原文件为起点，同一篇的章节嵌入则沿用外层来源。
+  if (parts.target) body.dataset.markdownOrigin = source.id ?? '';
+  resolveLocalMedia(body, ctx.resolve, source.id);
+  const child: EmbedContext = {
+    ...ctx,
     self: source,
+    queryBlocks: ctx.queryBlocks,
     depth: ctx.depth + 1,
     visited: new Set([...ctx.visited, key]),
-  });
+  };
+  if (source.format === 'markdown' && !isLegacyHtml(content)) expandInlineBases(body, child);
+  expandEmbeds(body, child);
   // 嵌入内容中的 [[#标题]] 指向被嵌入的文档，而不是宿主
   if (source.title) {
     body.querySelectorAll('[data-wiki-target=""]').forEach((el) => el.setAttribute('data-wiki-target', source.title));
@@ -301,7 +433,10 @@ function expandEmbeds(container: HTMLElement, ctx: EmbedContext): void {
 function rootContext(host: EmbedHost): EmbedContext {
   return {
     resolve: host.resolveEmbed,
+    resolveInlineBase: host.resolveInlineBase,
+    registerBaseLayout: host.registerBaseLayout,
     self: host.self,
+    queryBlocks: host.queryBlocks ?? false,
     depth: 0,
     visited: new Set([embedKey(host.self.title, null)]),
   };
@@ -322,9 +457,10 @@ export function renderWikiEmbed(parts: WikiLinkParts, host: EmbedHost): HTMLElem
  */
 function renderDocToElement(
   doc: PMNode,
-  host: EmbedHost
+  host: EmbedHost,
+  queryBlocks: boolean,
 ): { element: HTMLElement; headings: RenderedHeading[] } {
-  const container = renderNodes(doc);
+  const container = renderNodes(doc, queryBlocks);
 
   const headings: RenderedHeading[] = [];
   container.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6').forEach((el, index) => {
@@ -337,7 +473,9 @@ function renderDocToElement(
   });
 
   resolveLocalMedia(container, host.resolveEmbed);
-  expandEmbeds(container, rootContext(host));
+  const ctx = rootContext(host);
+  expandInlineBases(container, ctx);
+  expandEmbeds(container, ctx);
   return { element: container, headings };
 }
 
@@ -349,11 +487,35 @@ export function renderContentToHtml(
   format: ContentFormat,
   options: RenderOptions = {}
 ): RenderedDocument {
-  const { element, headings } = renderDocToElement(parseContent(content, format), {
+  const queryBlocks = options.queryBlocks === true && format === 'markdown';
+  const markdown = format === 'markdown' && (options.legacyHtml === false || !isLegacyHtml(content));
+  const baseLayouts: AdvancedBasePreview[] = [];
+  const { element, headings } = renderDocToElement(parseContent(content, format, { legacyHtml: options.legacyHtml }), {
     resolveEmbed: options.resolveEmbed,
+    resolveInlineBase: markdown ? options.resolveInlineBase : undefined,
+    registerBaseLayout: (slot, preview) => {
+      slot.dataset.baseLayout = String(baseLayouts.length);
+      baseLayouts.push(preview);
+    },
+    queryBlocks,
     self: { kind: 'note', title: options.title ?? '', content, format },
-  });
-  return { html: element.innerHTML, headings };
+  }, queryBlocks && markdown);
+  return { html: element.innerHTML, headings, ...(baseLayouts.length ? { baseLayouts } : {}) };
+}
+
+const linkPreviewSerializer = new DOMSerializer({
+  ...DOMSerializer.nodesFromSchema(markdownSchema),
+  image: (node) => ['span', node.attrs.alt || '附件'],
+  wiki_link: (node) => ['span', { class: 'wiki-link' }, node.attrs.alias || wikiLinkRef(node.attrs.target, node.attrs.heading)],
+  wiki_embed: (node) => ['p', node.attrs.alias || wikiLinkRef(node.attrs.target, node.attrs.heading)],
+}, {
+  ...DOMSerializer.marksFromSchema(markdownSchema),
+  link: () => ['span', { class: 'wiki-link' }, 0],
+});
+
+/** 链接预览保留正文样式，链接和附件只显示文字，不自动打开或加载资源。 */
+export function renderLinkPreviewToHtml(content: string, format: ContentFormat): string {
+  return renderNodes(parseContent(content, format, { legacyHtml: false }), false, linkPreviewSerializer).innerHTML;
 }
 
 /** 渲染结果中双向链接的点击去向 */

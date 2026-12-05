@@ -23,11 +23,16 @@ import {
   useManagedEditor,
   createSuccessResult,
   createFailedResult,
+  getEditorManager,
   ContentSnapshot,
   type ISaveExecutor,
 } from '../core';
 import { WritingIntegration, getWritingIntegration } from './writing-integration';
 import { stripMarkup } from '../markdown/extract';
+import { isStructuredFile } from '@code-reader/reading-formats/document-extensions';
+import { hashContent } from '../core/delta/content-hasher';
+import { displayTitle, textExtension } from '../links/link-index';
+import { FILE_CONFLICT_COPY_SAVED, FILE_SOURCE_CONFLICT } from '../../../shared/document-write';
 
 // ================================
 // 配置
@@ -44,6 +49,7 @@ export interface UseDocumentsConfig {
   onVersionCreated?: (version: DocumentVersion) => void;
   /** 任一文档保存成功后的回调（分栏时保存的不一定是当前文档） */
   onDocumentSaved?: (document: { id: string; title: string; content: string }) => void;
+  onConflictCopySaved?: (title: string) => void;
   /** 是否启用调试日志 */
   debug?: boolean;
 }
@@ -164,16 +170,12 @@ function useDocumentStats(content: string): DocumentStats {
 // 默认配置
 // ================================
 
-const DEFAULT_CONFIG: Required<Omit<UseDocumentsConfig, 'onVersionCreated' | 'onDocumentSaved'>> & {
-  onVersionCreated?: UseDocumentsConfig['onVersionCreated'];
-  onDocumentSaved?: UseDocumentsConfig['onDocumentSaved'];
-} = {
+const DEFAULT_CONFIG = {
   debounceMs: 1500,
   maxIntervalMs: 30000,
   autoSaveEnabled: true,
-  onVersionCreated: undefined,
   debug: false,
-};
+} satisfies Required<Pick<UseDocumentsConfig, 'debounceMs' | 'maxIntervalMs' | 'autoSaveEnabled' | 'debug'>>;
 
 // ================================
 // Hook Implementation
@@ -201,6 +203,7 @@ export function useDocuments(config: UseDocumentsConfig = {}): UseDocumentsRetur
 
   // 写作集成服务引用
   const writingIntegrationRef = useRef<WritingIntegration | null>(null);
+  const conflictCopies = useRef(new Map<string, { hash: string; title: string }>());
 
   // ================================
   // Save Executor
@@ -210,14 +213,16 @@ export function useDocuments(config: UseDocumentsConfig = {}): UseDocumentsRetur
     () => ({
       save: async (snapshot: ContentSnapshot) => {
         try {
+          const base = getEditorManager().get(snapshot.documentId)?.model.getLastSavedDocument();
           const saved = await documentService.saveDocument(snapshot.documentId, {
             title: snapshot.title,
             content: snapshot.content,
-          });
+          }, base ? { baseHash: hashContent(base.content), baseTitle: base.title } : undefined);
 
           if (!saved) {
             return createFailedResult('Failed to save document', snapshot.versionId);
           }
+          conflictCopies.current.delete(snapshot.documentId);
 
           // 更新搜索索引
           if (writingIntegrationRef.current) {
@@ -277,6 +282,26 @@ export function useDocuments(config: UseDocumentsConfig = {}): UseDocumentsRetur
           return createSuccessResult(snapshot.versionId, snapshot.contentHash, snapshot.documentId);
         } catch (error) {
           const message = error instanceof Error ? error.message : 'Unknown error';
+          if (message.includes(FILE_SOURCE_CONFLICT)) {
+            try {
+              const previous = conflictCopies.current.get(snapshot.documentId);
+              if (previous?.hash === snapshot.contentHash) {
+                return createFailedResult(`${FILE_CONFLICT_COPY_SAVED}「${previous.title}」`, snapshot.versionId);
+              }
+              const original = await documentService.getDocument(snapshot.documentId);
+              const date = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+              const structured = isStructuredFile(snapshot.title);
+              const ext = structured ? snapshot.title.slice(snapshot.title.lastIndexOf('.')) : textExtension(snapshot.title) || '.md';
+              const name = structured ? snapshot.title.slice(0, -ext.length) : displayTitle(snapshot.title);
+              const title = `${name}（冲突副本 ${date}-${crypto.randomUUID().slice(0, 6)}）${ext}`;
+              const copy = await documentService.createDocument({ title, content: snapshot.content, folderId: original?.folderId });
+              conflictCopies.current.set(snapshot.documentId, { hash: snapshot.contentHash, title: copy.title });
+              configRef.current.onConflictCopySaved?.(copy.title);
+              return createFailedResult(`${FILE_CONFLICT_COPY_SAVED}「${copy.title}」`, snapshot.versionId);
+            } catch (cause) {
+              console.error('[useDocuments] 保存冲突副本失败:', cause);
+            }
+          }
           return createFailedResult(message, snapshot.versionId);
         }
       },

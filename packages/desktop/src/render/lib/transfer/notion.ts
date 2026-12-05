@@ -18,7 +18,7 @@ import {
   toIsoDate,
 } from './common';
 import { rewriteLinks, type LinkTarget } from './link-rewrite';
-import { normalizePath } from './obsidian';
+import { normalizeVaultPath } from '@code-reader/reading-formats/vault-path';
 import type { ImportEntry, ImportPlan } from './types';
 
 const NOTION_ID = /\s+[0-9a-f]{32}$/i;
@@ -185,7 +185,7 @@ export function parseNotionExport(input: ImportFileEntry[]): ImportPlan {
   for (const page of pages) {
     const dir = page.file.path.split('/').slice(0, -1).join('/');
     const resolvePath = (path: string): LinkTarget | null => {
-      const normalized = normalizePath(dir ? `${dir}/${path}` : path);
+      const normalized = normalizeVaultPath(dir ? `${dir}/${path}` : path);
       return (normalized !== null && byPath.get(normalized.toLowerCase())?.target) || null;
     };
     const isTxt = fileExtension(page.file.path) === 'txt';

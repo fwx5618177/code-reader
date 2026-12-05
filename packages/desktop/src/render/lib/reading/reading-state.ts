@@ -6,7 +6,9 @@
 // ================================
 
 import type { KnowledgeItem, KnowledgeItemType } from '../../types/knowledge';
+import { vaultWikiTarget } from '@code-reader/reading-formats/vault-path';
 import { displayTitle } from '../links/link-index';
+import { formatWikiLink } from '../markdown/wiki-link';
 
 /**
  * PDF 高亮在某一页上的片段。跨页选区按页拆分，每页一个片段，渲染时各页分别定位
@@ -367,6 +369,7 @@ export function formatPageRange({ first, last }: PageRange): string {
 
 export interface ExcerptSource {
   title: string;
+  relativeFilePath?: string;
   sourceUrl?: string;
 }
 
@@ -394,7 +397,13 @@ export function buildExcerptMarkdown({ quote, note, source, pages }: ExcerptInpu
     .map((line) => `> ${line}`.trimEnd())
     .join('\n');
 
-  let sourceLine = `来源：[[${displayTitle(source.title)}]]`;
+  const title = displayTitle(source.title);
+  const link = formatWikiLink({
+    target: source.relativeFilePath ? vaultWikiTarget(source.relativeFilePath) : title,
+    heading: null,
+    alias: source.relativeFilePath && !/[[\]|]/.test(title) ? title : null,
+  });
+  let sourceLine = `来源：${link}`;
   if (pages) sourceLine += ` · ${formatPageRange(pages)}`;
   if (source.sourceUrl) sourceLine += ` · [原文链接](${source.sourceUrl})`;
 

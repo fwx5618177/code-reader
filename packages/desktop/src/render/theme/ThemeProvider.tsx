@@ -88,7 +88,7 @@ interface ThemeProviderProps {
 // Helper: Load theme from storage
 // ================================
 
-function loadThemeFromStorage(): ThemeConfig | null {
+export function loadThemeFromStorage(): ThemeConfig | null {
   try {
     const stored = localStorage.getItem(THEME_STORAGE_KEY);
     if (stored) {
@@ -113,9 +113,13 @@ function loadThemeFromStorage(): ThemeConfig | null {
 // Helper: Save theme to storage
 // ================================
 
+export function writeThemeToStorage(config: ThemeConfig): void {
+  localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(config));
+}
+
 function saveThemeToStorage(config: ThemeConfig): void {
   try {
-    localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(config));
+    writeThemeToStorage(config);
   } catch (error) {
     console.warn('Failed to save theme to storage:', error);
   }
@@ -222,6 +226,23 @@ export function ThemeProvider({ children, defaultConfig }: ThemeProviderProps) {
   useEffect(() => {
     saveThemeToStorage(config);
   }, [config]);
+
+  useEffect(() => {
+    const restore = () => {
+      const stored = loadThemeFromStorage();
+      if (stored) setConfig(stored);
+    };
+    const refresh = (event: StorageEvent) => {
+      if (event.key !== THEME_STORAGE_KEY || event.newValue === null) return;
+      restore();
+    };
+    window.addEventListener('storage', refresh);
+    window.addEventListener('code-reader:profile-theme', restore);
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('code-reader:profile-theme', restore);
+    };
+  }, []);
 
   // ================================
   // Actions

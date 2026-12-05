@@ -372,6 +372,18 @@ describe('buildExcerptMarkdown', () => {
       buildExcerptMarkdown({ quote: '跨页原文', source: { title: '论文.pdf' }, pages: { first: 12, last: 13 } })
     ).toBe('> 跨页原文\n\n来源：[[论文.pdf]] · 第 12–13 页\n');
   });
+
+  it('原目录附件的摘录链接保留完整库内路径以区分同名来源', () => {
+    expect(buildExcerptMarkdown({
+      quote: '原文',
+      source: { title: '论文.pdf', relativeFilePath: '专题/论文.pdf' },
+      pages: { first: 2, last: 2 },
+    })).toBe('> 原文\n\n来源：[[/专题/论文.pdf|论文.pdf]] · 第 2 页\n');
+    expect(buildExcerptMarkdown({
+      quote: '原文',
+      source: { title: '论文[#4|稿].pdf', relativeFilePath: '专题/论文[#4|稿].pdf' },
+    })).toBe('> 原文\n\n来源：[[/专题/论文%5B%234%7C稿%5D.pdf]]\n');
+  });
 });
 
 describe('buildExcerptTitle', () => {

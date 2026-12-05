@@ -1,0 +1,24 @@
+.files {
+  display: grid;
+  max-height: 13rem;
+  overflow: auto;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.files label { min-height: 33px; overflow-wrap: anywhere; }
+.files input { flex: 0 0 auto; }
+.proposal { display: grid; gap: 8px; padding-top: 8px; }
+.proposal select {
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 8px;
+  font: inherit;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.issues { display: grid; gap: 4px; color: var(--warning); margin: 0; padding-inline-start: 1.2rem; overflow-wrap: anywhere; }
+.schedule { border-top: 1px solid var(--line); padding-top: 10px; }

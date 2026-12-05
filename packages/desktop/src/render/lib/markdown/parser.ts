@@ -210,7 +210,8 @@ export type ContentFormat = 'markdown' | 'plain';
 /**
  * 按格式解析存储内容为文档（兼容旧版 HTML）
  */
-export function parseContent(content: string, format: ContentFormat): PMNode {
-  if (isLegacyHtml(content)) return parseLegacyHtml(content);
+export function parseContent(content: string, format: ContentFormat, { legacyHtml = true } = {}): PMNode {
+  if (!legacyHtml && content.startsWith('\uFEFF')) content = content.slice(1);
+  if (legacyHtml && isLegacyHtml(content)) return parseLegacyHtml(content);
   return format === 'plain' ? parsePlainText(content) : parseMarkdown(content);
 }

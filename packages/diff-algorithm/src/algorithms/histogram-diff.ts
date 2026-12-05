@@ -132,6 +132,8 @@ export interface HistogramDiffConfig {
   maxRecursionDepth?: number;
   /** 直方图最大大小（内存限制） */
   maxHistogramSize?: number;
+  /** 单行出现超过此次数时不将其作为锚点 */
+  maxAnchorOccurrences?: number;
   /** 是否忽略空白行 */
   ignoreBlankLines?: boolean;
   /** 是否忽略行尾空白 */
@@ -141,6 +143,7 @@ export interface HistogramDiffConfig {
 const DEFAULT_CONFIG: Required<HistogramDiffConfig> = {
   maxRecursionDepth: 64,
   maxHistogramSize: 65536,
+  maxAnchorOccurrences: Infinity,
   ignoreBlankLines: false,
   ignoreTrailingWhitespace: false,
 };
@@ -432,7 +435,7 @@ export class HistogramDiffEngine {
       const normalized = this.normalizeLine(oldLines[i]);
       const entry = histogram.get(normalized);
 
-      if (entry && entry.count < bestCount) {
+      if (entry && entry.count <= this.config.maxAnchorOccurrences && entry.count < bestCount) {
         // 找到一个更稀有的行，尝试扩展匹配
         for (const newPos of entry.positions) {
           if (newPos < newStart || newPos >= newEnd) continue;

@@ -15,6 +15,7 @@
 // ================================
 
 import { app, BrowserWindow, dialog, ipcMain, protocol } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { basename, join } from 'path';
 import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'fs/promises';
 import { getWorkspaceManager } from '../workspace/workspace-manager';
@@ -62,17 +63,24 @@ function userLanguagesDir(): string {
 }
 
 /** 条目在当前知识库中的识别结果目录 */
-function resultsDir(itemId: unknown): string {
+function resultsDir(itemId: unknown, contentHash?: unknown): string {
   if (typeof itemId !== 'string' || !ITEM_ID.test(itemId)) throw new Error('条目 ID 无效');
-  return join(getWorkspaceManager().getCurrent().rootPath, RESULTS_DIR, itemId);
+  const base = join(getWorkspaceManager().getCurrent().rootPath, RESULTS_DIR, itemId);
+  if (contentHash === undefined) return base;
+  if (typeof contentHash !== 'string' || !/^[a-f0-9]{64}$/.test(contentHash)) throw new Error('附件哈希无效');
+  return join(base, contentHash);
 }
 
 /** 先写临时文件再改名，中途退出不会留下半个文件 */
 async function writeFileAtomic(dir: string, name: string, text: string): Promise<void> {
   await mkdir(dir, { recursive: true });
-  const temp = join(dir, `${name}.tmp`);
-  await writeFile(temp, text, 'utf-8');
-  await rename(temp, join(dir, name));
+  const temp = join(dir, `${name}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(temp, text, 'utf-8');
+    await rename(temp, join(dir, name));
+  } finally {
+    await rm(temp, { force: true });
+  }
 }
 
 async function readTextIfExists(path: string): Promise<string | null> {
@@ -217,28 +225,28 @@ export function registerOcrHandlers(packageRoot: string): void {
     await removeUserLanguage(code);
   });
 
-  ipcMain.handle('ocr:readResults', (_event, itemId: unknown): Promise<OcrStoredResults> =>
-    readStoredResults(resultsDir(itemId))
+  ipcMain.handle('ocr:readResults', (_event, itemId: unknown, contentHash?: unknown): Promise<OcrStoredResults> =>
+    readStoredResults(resultsDir(itemId, contentHash))
   );
 
   ipcMain.handle(
     'ocr:writePageResult',
-    async (_event, itemId: unknown, page: unknown, data: unknown): Promise<void> => {
-      const dir = resultsDir(itemId);
+    async (_event, itemId: unknown, page: unknown, data: unknown, contentHash?: unknown): Promise<void> => {
+      const dir = resultsDir(itemId, contentHash);
       if (typeof page !== 'number' || !Number.isInteger(page) || page < 1) throw new Error('页码无效');
       if (typeof data !== 'string') throw new Error('识别结果格式无效');
       await writeFileAtomic(dir, `page-${page}.json`, data);
     }
   );
 
-  ipcMain.handle('ocr:writeIndexedText', async (_event, itemId: unknown, text: unknown): Promise<void> => {
-    const dir = resultsDir(itemId);
+  ipcMain.handle('ocr:writeIndexedText', async (_event, itemId: unknown, text: unknown, contentHash?: unknown): Promise<void> => {
+    const dir = resultsDir(itemId, contentHash);
     if (typeof text !== 'string') throw new Error('识别全文格式无效');
     await writeFileAtomic(dir, INDEXED_TEXT_FILE, text);
   });
 
-  ipcMain.handle('ocr:writeScanResult', async (_event, itemId: unknown, data: unknown): Promise<void> => {
-    const dir = resultsDir(itemId);
+  ipcMain.handle('ocr:writeScanResult', async (_event, itemId: unknown, data: unknown, contentHash?: unknown): Promise<void> => {
+    const dir = resultsDir(itemId, contentHash);
     if (typeof data !== 'string') throw new Error('扫描页检测结果格式无效');
     await writeFileAtomic(dir, SCAN_FILE, data);
   });

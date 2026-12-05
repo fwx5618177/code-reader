@@ -1,0 +1,48 @@
+{
+  "name": "@code-reader/reading-formats",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "桌面与移动端共用的附件类型、电子书解析和 PDF 阅读辅助",
+  "exports": {
+    "./attachments": {
+      "types": "./dist/attachments.d.ts",
+      "import": "./dist/attachments.js"
+    },
+    "./document-extensions": {
+      "types": "./dist/document-extensions.d.ts",
+      "import": "./dist/document-extensions.js"
+    },
+    "./epub": {
+      "types": "./dist/epub.d.ts",
+      "import": "./dist/epub.js"
+    },
+    "./html-blocks": {
+      "types": "./dist/html-blocks.d.ts",
+      "import": "./dist/html-blocks.js"
+    },
+    "./sanitize-html": {
+      "types": "./dist/sanitize-html.d.ts",
+      "import": "./dist/sanitize-html.js"
+    },
+    "./pdf-navigation": {
+      "types": "./dist/pdf-navigation.d.ts",
+      "import": "./dist/pdf-navigation.js"
+    },
+    "./vault-path": {
+      "types": "./dist/vault-path.d.ts",
+      "import": "./dist/vault-path.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "pdfjs-dist": "4.10.38"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

@@ -11,6 +11,7 @@ import React, {
   type Dispatch,
   type SetStateAction,
 } from 'react';
+import type { BookmarkTarget } from '@code-reader/vault-views/bookmarks';
 import type { KnowledgeItem } from '../../types/knowledge';
 import type { UseKnowledgeBaseReturn } from '../../lib/knowledge/useKnowledgeBase';
 import type { LinkIndex, RelatedLink } from '../../lib/links/link-index';
@@ -19,6 +20,7 @@ import { isReadableItem } from '../../lib/knowledge/open-target';
 import KnowledgeGraph, { type KnowledgeGraphMode } from '../KnowledgeGraph';
 import ResizablePanel from '../ResizablePanel';
 import { PANELS } from '../../lib/layout/panel-sizes';
+import type { KnowledgeLayout } from '../../lib/layout/workspace-layouts';
 import { ITEM_TYPE_LABELS } from '../ReadingWorkspace/item-type';
 import { useActivityByItem, useLibraryTaskRunning } from '../AgentActivity/activity';
 import {
@@ -63,6 +65,8 @@ export interface KnowledgeWorkspaceProps {
   onRenameItem: (id: string, title: string) => Promise<void>;
   /** 打开快速输入 */
   onQuickCapture: () => void;
+  onBrowserClipper?: () => void;
+  browserClipCount?: number;
   /** 打开设置（用于引导配置 AI 服务商） */
   onOpenSettings: () => void;
   /** 条目流筛选（受控：侧栏标签云也会修改） */
@@ -70,10 +74,14 @@ export interface KnowledgeWorkspaceProps {
   onFiltersChange: Dispatch<SetStateAction<ItemFilters>>;
   /** 外部请求显示某条目详情：选中并打开详情面板（每个请求对象只执行一次） */
   detailsRequest?: { id: string } | null;
+  viewRequest?: { view: WorkspaceView; graphMode?: KnowledgeGraphMode; prefs?: WorkspacePrefs;
+    graphBookmark?: Extract<BookmarkTarget, { kind: 'graph' }> };
+  onLayoutChange?: (layout: KnowledgeLayout) => void;
 }
 
 /** 已执行过的详情请求（工作区重新挂载时不重复打开已被用户关闭的详情面板） */
 const handledDetailsRequests = new WeakSet<object>();
+const handledViewRequests = new WeakSet<object>();
 
 const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
   kb,
@@ -87,14 +95,29 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
   onCreateNote,
   onRenameItem,
   onQuickCapture,
+  onBrowserClipper,
+  browserClipCount,
   onOpenSettings,
   filters,
   onFiltersChange: setFilters,
   detailsRequest,
+  viewRequest,
+  onLayoutChange,
 }) => {
   const [view, setView] = useState<WorkspaceView>('items');
   const [prefs, setPrefs] = useState<WorkspacePrefs>(loadPrefs);
   const [graphMode, setGraphMode] = useState<KnowledgeGraphMode>('global');
+  const [graphBookmark, setGraphBookmark] = useState<KnowledgeWorkspaceProps['viewRequest']>();
+  useEffect(() => {
+    if (!viewRequest || handledViewRequests.has(viewRequest)) return;
+    handledViewRequests.add(viewRequest);
+    setView(viewRequest.view);
+    if (viewRequest.graphMode) setGraphMode(viewRequest.graphMode);
+    else if (viewRequest.view === 'graph') setGraphMode('global');
+    if (viewRequest.prefs) setPrefs(viewRequest.prefs);
+    setGraphBookmark(viewRequest.graphBookmark ? viewRequest : undefined);
+  }, [viewRequest]);
+  useEffect(() => onLayoutChange?.({ view, graphMode, prefs }), [view, graphMode, prefs, onLayoutChange]);
   const [tagManagerOpen, setTagManagerOpen] = useState(false);
   const conversation = useAskConversation();
   const activityByItem = useActivityByItem();
@@ -247,6 +270,8 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
         prefs={prefs}
         onPrefsChange={updatePrefs}
         onQuickCapture={onQuickCapture}
+        onBrowserClipper={onBrowserClipper}
+        browserClipCount={browserClipCount}
         onManageTags={() => setTagManagerOpen(true)}
         categorizing={categorizing}
         pendingReviewCount={review.proposals.length}
@@ -265,6 +290,8 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
                 related={related}
                 focusId={selectedItemId}
                 mode={graphMode}
+                bookmark={graphBookmark?.graphBookmark}
+                queryCount={kb.items.length}
                 onModeChange={setGraphMode}
                 onOpenItem={handleGraphOpen}
                 onCreateNote={onCreateNote}

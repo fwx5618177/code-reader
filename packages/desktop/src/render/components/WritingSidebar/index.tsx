@@ -22,12 +22,15 @@ import {
   HelpCircle,
   File,
   FileText,
+  LayoutGrid,
+  Table2,
   FileCode,
   FolderPlus,
   Trash2,
   Search,
   X,
   FlaskConical,
+  ListTodo,
 } from 'lucide-react';
 import { databaseService } from '../../services/database';
 import { useWritingFileTree, DropPosition } from '../../lib/file-system';
@@ -81,6 +84,7 @@ export interface WritingSidebarProps {
   onDeleteDocument: (id: string) => void;
   /** 帮助按钮回调 */
   onOpenHelp: () => void;
+  onOpenProjects?: () => void;
   /** 文档移动完成回调（用于刷新列表等操作） */
   onMoveDocument?: () => void;
   /** 文档重命名回调 */
@@ -198,6 +202,10 @@ function getFileTypeIcon(icon: string, size = 16) {
       return <FileText size={size} />;
     case 'FileCode':
       return <FileCode size={size} />;
+    case 'LayoutGrid':
+      return <LayoutGrid size={size} />;
+    case 'Table2':
+      return <Table2 size={size} />;
     case 'File':
     default:
       return <File size={size} />;
@@ -218,6 +226,7 @@ const WritingSidebar: React.FC<WritingSidebarProps> = ({
   onCreateDocument,
   onDeleteDocument,
   onOpenHelp,
+  onOpenProjects,
   onMoveDocument,
   onRenameDocument,
   onClearAllData,
@@ -617,6 +626,7 @@ const WritingSidebar: React.FC<WritingSidebarProps> = ({
         flatNode,
         isFavorite: meta?.isFavorite,
         isPinned: meta?.isPinned,
+        documentId: meta?.document?.id,
       };
     });
   }, [visibleNodes, getNodeMeta]);
@@ -752,6 +762,9 @@ const WritingSidebar: React.FC<WritingSidebarProps> = ({
           </button>
         </div>
         <div className={styles.headerActions}>
+          {onOpenProjects && <button className={styles.headerActionBtn} type="button" onClick={onOpenProjects} title="写作项目" aria-label="写作项目">
+            <ListTodo size={15} />
+          </button>}
           {/* 搜索按钮 */}
           <button
             className={`${styles.headerActionBtn} ${styles.searchBtn} ${isSearchMode ? styles.active : ''}`}
@@ -884,6 +897,7 @@ const WritingSidebar: React.FC<WritingSidebarProps> = ({
                   <div
                     key={result.documentId}
                     className={styles.searchResultItem}
+                    data-page-preview-item={result.documentId}
                     onClick={() => handleSearchResultSelect(result)}
                     role="button"
                     tabIndex={0}

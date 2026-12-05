@@ -129,6 +129,8 @@ export interface InlineNode {
   position: Position;
   /** 链接/图片 URL */
   url?: string;
+  /** 行内链接或图片目标的源码区间，不含尖括号（按需收集）。 */
+  destination?: Pick<Position, 'start' | 'end'>;
   /** 链接/图片标题 */
   title?: string;
   /** 图片 alt 文本 */
@@ -351,6 +353,8 @@ export function resolveOptions(options: CommonMarkOptions = {}): ResolvedOptions
 export interface LinkReference {
   url: string;
   title: string;
+  /** 首个有效定义的目标源码区间，不含尖括号（按需收集）。 */
+  destination?: Pick<Position, 'start' | 'end'>;
 }
 
 /** 解析结果 */

@@ -1,9 +1,9 @@
 // ================================
-// 日历：月网格、按日分组与日记标题
+// 日历：月网格与按日分组
 // 日期一律按本地时区计算
 // ================================
 
-import { displayTitle } from '../../lib/links/link-index';
+import { localDayKey } from '@code-reader/vault-views/daily-notes';
 
 /** 月网格固定 6 周 × 7 天，切换月份时高度不跳动 */
 export const CALENDAR_CELLS = 42;
@@ -11,11 +11,7 @@ export const CALENDAR_CELLS = 42;
 export const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
 
 /** 本地日期键 YYYY-MM-DD */
-export function dayKey(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
-}
+export const dayKey = localDayKey;
 
 export interface CalendarDay {
   date: Date;
@@ -47,17 +43,4 @@ export function groupByDay<T>(items: readonly T[], dateOf: (item: T) => Date): M
     else groups.set(key, [item]);
   }
   return groups;
-}
-
-const DIARY_PREFIX = '日记 ';
-const DIARY_TITLE = /^日记 (\d{4}-\d{2}-\d{2})$/;
-
-/** 某天的日记文件名（写作笔记，Markdown） */
-export function diaryTitle(date: Date): string {
-  return `${DIARY_PREFIX}${dayKey(date)}.md`;
-}
-
-/** 日记笔记对应的日期键；不是日记时返回 null */
-export function diaryDayKey(title: string): string | null {
-  return DIARY_TITLE.exec(displayTitle(title))?.[1] ?? null;
 }

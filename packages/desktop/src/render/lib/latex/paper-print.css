@@ -1,0 +1,31 @@
+:root {
+  color-scheme: light;
+  --text-primary: #161616;
+  --text-secondary: #3c3c3c;
+  --text-muted: #575757;
+  --color-accent: #12345a;
+  --bg-primary: #fff;
+  --bg-secondary: #f4f4f4;
+  --border-primary: #aaa;
+  --font-sans: Arial, sans-serif;
+  --font-mono: 'Courier New', monospace;
+}
+body { margin: 0; color: #161616; background: #fff; font: 11pt/1.55 'Noto Serif CJK SC', 'Songti SC', 'Times New Roman', serif; }
+article > :first-child { margin-top: 0; }
+h1, h2, h3, h4, h5, h6 { break-after: avoid; line-height: 1.24; }
+p, li { orphans: 3; widows: 3; }
+a { color: var(--color-accent); text-decoration: none; }
+img, svg { max-width: 100%; }
+table { border-collapse: collapse; margin: 1em auto; max-width: 100%; }
+td, th { border: 1px solid #aaa; padding: 0.28em 0.55em; }
+tr, .latex-math-block, .latex-bibliography li { break-inside: avoid; }
+pre, code { overflow-wrap: anywhere; font-family: var(--font-mono); }
+pre { white-space: pre-wrap; font-size: .91em; }
+.latex-title-block { margin: 0 0 2em; text-align: center; break-inside: avoid; }
+.latex-authors { display: flex; justify-content: center; flex-wrap: wrap; gap: 1em; }
+.latex-math-block, .latex-caption { text-align: center; margin: .8em 0; }
+.latex-toc-list { list-style: none; padding-inline-start: 0; }
+.latex-cite { font-style: normal; }
+.latex-bibliography ol { padding-inline-start: 2em; }
+.latex-bibliography li { margin-block: .35em; }
+.latex-error, .latex-bibliography-placeholder { color: #703535; }

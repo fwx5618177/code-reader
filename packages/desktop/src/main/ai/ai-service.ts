@@ -142,6 +142,17 @@ function requireName(name: string | undefined): string {
 /** 无需密钥的服务商仍要给 OpenAI SDK 一个非空值，否则 SDK 会在构造时报错 */
 const LOCAL_API_KEY_PLACEHOLDER = 'local';
 
+function approvedProviderTransport(origin?: string) {
+  if (origin === undefined) return {};
+  const pinnedFetch: typeof fetch = async (input, options) => {
+    const address = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    if (address.origin !== origin || address.username || address.password) throw new Error('AI provider origin changed');
+    // 剪藏确认只授权一个来源，跳转不能把已确认的正文转发到另一服务。
+    return fetch(input, { ...options, redirect: 'error' });
+  };
+  return { fetch: pinnedFetch, maxRetries: 0 };
+}
+
 function assertApiKey(provider: AIProviderConfig): void {
   if (providerRequiresApiKey(provider.type) && !provider.apiKey) {
     throw new Error(`No API key configured for provider: ${provider.name}`);
@@ -430,26 +441,28 @@ export class AIService {
   // Client Management
   // ================================
 
-  private getOpenAIClient(provider: AIProviderConfig): OpenAI {
-    let client = this.openaiClients.get(provider.id);
+  private getOpenAIClient(provider: AIProviderConfig, approvedOrigin?: string): OpenAI {
+    let client = approvedOrigin === undefined ? this.openaiClients.get(provider.id) : undefined;
     if (!client) {
       client = new OpenAI({
         apiKey: provider.apiKey ?? LOCAL_API_KEY_PLACEHOLDER,
         baseURL: provider.baseUrl,
+        ...approvedProviderTransport(approvedOrigin),
       });
-      this.openaiClients.set(provider.id, client);
+      if (approvedOrigin === undefined) this.openaiClients.set(provider.id, client);
     }
     return client;
   }
 
-  private getAnthropicClient(provider: AIProviderConfig): Anthropic {
-    let client = this.anthropicClients.get(provider.id);
+  private getAnthropicClient(provider: AIProviderConfig, approvedOrigin?: string): Anthropic {
+    let client = approvedOrigin === undefined ? this.anthropicClients.get(provider.id) : undefined;
     if (!client) {
       client = new Anthropic({
         apiKey: provider.apiKey,
         baseURL: provider.baseUrl,
+        ...approvedProviderTransport(approvedOrigin),
       });
-      this.anthropicClients.set(provider.id, client);
+      if (approvedOrigin === undefined) this.anthropicClients.set(provider.id, client);
     }
     return client;
   }
@@ -472,7 +485,8 @@ export class AIService {
   async chatCompletionStream(
     request: ChatCompletionRequest,
     onDelta: (delta: string) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    approvedOrigin?: string
   ): Promise<ChatCompletionResponse> {
     const { provider, model } = this.resolveChatTarget(request);
     let partial = '';
@@ -482,8 +496,8 @@ export class AIService {
     };
     try {
       return provider.type === 'anthropic'
-        ? await this.anthropicChatCompletionStream(provider, request, model, emit, signal)
-        : await this.openaiChatCompletionStream(provider, request, model, emit, signal);
+        ? await this.anthropicChatCompletionStream(provider, request, model, emit, signal, approvedOrigin)
+        : await this.openaiChatCompletionStream(provider, request, model, emit, signal, approvedOrigin);
     } catch (error) {
       if (signal?.aborted) return { id: '', content: partial, model, aborted: true };
       throw error;
@@ -552,9 +566,10 @@ export class AIService {
     request: ChatCompletionRequest,
     model: string,
     onDelta: (delta: string) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    approvedOrigin?: string
   ): Promise<ChatCompletionResponse> {
-    const client = this.getOpenAIClient(provider);
+    const client = this.getOpenAIClient(provider, approvedOrigin);
 
     const stream = await client.chat.completions.create(
       {
@@ -630,9 +645,10 @@ export class AIService {
     request: ChatCompletionRequest,
     model: string,
     onDelta: (delta: string) => void,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    approvedOrigin?: string
   ): Promise<ChatCompletionResponse> {
-    const client = this.getAnthropicClient(provider);
+    const client = this.getAnthropicClient(provider, approvedOrigin);
     const stream = client.messages.stream(this.anthropicRequest(request, model), { signal });
     stream.on('text', onDelta);
     return this.toAnthropicResponse(await stream.finalMessage());

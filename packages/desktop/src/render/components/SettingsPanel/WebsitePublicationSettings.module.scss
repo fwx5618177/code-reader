@@ -1,0 +1,104 @@
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+
+  input {
+    min-width: 0;
+    padding: var(--spacing-2);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font: inherit;
+
+    &:focus-visible {
+      outline: 2px solid var(--accent-primary);
+      outline-offset: 1px;
+    }
+  }
+}
+
+.notes {
+  min-width: 0;
+  margin: var(--spacing-2) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.noteList {
+  max-height: 260px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing-2);
+  padding: var(--spacing-1) 0;
+  overflow-wrap: anywhere;
+}
+
+.scope {
+  max-height: 240px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+
+  ul {
+    margin: var(--spacing-1) 0;
+    padding-left: var(--spacing-4);
+  }
+}
+
+.hosting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  min-width: 0;
+  margin: var(--spacing-3) 0 0;
+  padding: var(--spacing-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+
+  legend {
+    padding: 0 var(--spacing-1);
+  }
+}
+
+.address {
+  overflow-wrap: anywhere;
+}
+
+.access {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  padding-top: var(--spacing-2);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.publisherDetail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.passwordList {
+  display: grid;
+  gap: var(--spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-2);
+    padding: var(--spacing-1) 0;
+    overflow-wrap: anywhere;
+  }
+}

@@ -3,8 +3,9 @@
 // 切换知识库、关闭窗口、退出应用前，通知渲染进程写回防抖中的数据并等待 ack（见 render/services/flushRegistry）
 // ================================
 
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { createFlushCoordinator, type FlushTarget } from './flush-coordinator';
+import { getWorkspaceManager } from '../workspace/workspace-manager';
 
 const FLUSH_REQUEST_CHANNEL = 'app:flush-request';
 const FLUSH_ACK_CHANNEL = 'app:flush-ack';
@@ -30,7 +31,12 @@ function canFlush(window: BrowserWindow): boolean {
 
 /** 通知窗口落盘并等待 ack（单个窗口超时记录警告后继续）；默认为全部窗口 */
 export function flushWindows(windows: BrowserWindow[] = BrowserWindow.getAllWindows()): Promise<void> {
-  return coordinator.requestFlush(windows.filter(canFlush).map(toTarget));
+  return coordinator.requestFlush(windows.filter(canFlush).map(toTarget), { strict: Boolean(getWorkspaceManager().getActiveVault()) });
+}
+
+function reportFailure(error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  dialog.showErrorBox('草稿尚未保存', `编辑窗口仍保持打开。请保存或复制改稿后重试。\n\n${message}`);
 }
 
 /**
@@ -39,13 +45,16 @@ export function flushWindows(windows: BrowserWindow[] = BrowserWindow.getAllWind
  */
 export function flushBeforeClose(window: BrowserWindow): void {
   let flushed = false;
+  let flushing = false;
   window.on('close', (event) => {
     if (flushed || quitFlushed || event.defaultPrevented) return;
     event.preventDefault();
-    void flushWindows([window]).finally(() => {
+    if (flushing) return;
+    flushing = true;
+    void flushWindows([window]).then(() => {
       flushed = true;
       if (!window.isDestroyed()) window.close();
-    });
+    }).catch(reportFailure).finally(() => { flushing = false; });
   });
 }
 
@@ -60,17 +69,21 @@ export function flushBeforeQuit(cleanup: () => Promise<void>): void {
     event.preventDefault();
     if (flushing) return;
     flushing = true;
-    void flushWindows()
-      .then(cleanup)
-      .finally(() => {
+    void flushWindows().then(async () => {
+      try {
+        await cleanup();
+      } finally {
         quitFlushed = true;
         app.quit();
-      });
+      }
+    }).catch(reportFailure).finally(() => { flushing = false; });
   });
 }
 
 export function registerFlushHandlers(): void {
-  ipcMain.on(FLUSH_ACK_CHANNEL, (_event, requestId: string) => coordinator.acknowledge(requestId));
+  ipcMain.on(FLUSH_ACK_CHANNEL, (_event, requestId: string, error?: string) =>
+    coordinator.acknowledge(requestId, typeof error === 'string' ? error : undefined)
+  );
 }
 
 export function cleanupFlushHandlers(): void {

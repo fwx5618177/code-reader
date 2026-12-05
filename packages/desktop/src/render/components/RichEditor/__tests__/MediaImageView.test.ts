@@ -70,4 +70,17 @@ describe('MediaImageView', () => {
     expect(view.stopEvent(onVideo)).toBe(true);
     expect(view.stopEvent(onWrapper)).toBe(false);
   });
+
+  it('无关条目索引完成时保留播放器，只有源文件版本变更才重载', () => {
+    let revision = 'old';
+    const resolver: EmbedResolver = () => ({ kind: 'media', media: 'video', title: 'clip.mp4', filePath: '/kb/clip.mp4', revision });
+    const factory = createMediaImageView(() => resolver);
+    const view = factory.nodeView(image('clip.mp4'));
+    const video = view.dom.querySelector('video');
+    factory.refresh();
+    expect(view.dom.querySelector('video')).toBe(video);
+    revision = 'new';
+    factory.refresh();
+    expect(view.dom.querySelector('video')).not.toBe(video);
+  });
 });

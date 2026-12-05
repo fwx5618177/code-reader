@@ -1,0 +1,77 @@
+{
+  "name": "@code-reader/vault-sync",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "桌面与移动端共用的原目录同步协议和版本裁决",
+  "exports": {
+    "./engine": {
+      "types": "./dist/engine.d.ts",
+      "import": "./dist/engine.js"
+    },
+    "./history": {
+      "types": "./dist/history.d.ts",
+      "import": "./dist/history.js"
+    },
+    "./bookmark-sync": {
+      "types": "./dist/bookmark-sync.d.ts",
+      "import": "./dist/bookmark-sync.js"
+    },
+    "./scope": {
+      "types": "./dist/scope.d.ts",
+      "import": "./dist/scope.js"
+    },
+    "./preferences": {
+      "types": "./dist/preferences.d.ts",
+      "import": "./dist/preferences.js"
+    },
+    "./preference-auto": {
+      "types": "./dist/preference-auto.d.ts",
+      "import": "./dist/preference-auto.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol.d.ts",
+      "import": "./dist/protocol.js"
+    },
+    "./exchange": {
+      "types": "./dist/exchange.d.ts",
+      "import": "./dist/exchange.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js"
+    },
+    "./hub": {
+      "types": "./dist/hub.d.ts",
+      "import": "./dist/hub.js"
+    },
+    "./bytes": {
+      "types": "./dist/bytes.d.ts",
+      "import": "./dist/bytes.js"
+    },
+    "./crypto": {
+      "types": "./dist/vault-crypto.d.ts",
+      "import": "./dist/vault-crypto.js"
+    },
+    "./exchange-io": {
+      "types": "./dist/exchange-io.d.ts",
+      "import": "./dist/exchange-io.js"
+    }
+  },
+  "scripts": {
+    "build": "rimraf dist && tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@code-reader/diff-algorithm": "workspace:*",
+    "@code-reader/reading-formats": "workspace:*",
+    "@code-reader/vault-views": "workspace:*",
+    "@noble/hashes": "2.4.0",
+    "node-forge": "1.4.4"
+  },
+  "devDependencies": {
+    "@types/node-forge": "1.3.14",
+    "typescript": "^5.9.3"
+  }
+}

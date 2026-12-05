@@ -1,0 +1,71 @@
+.dialog {
+  color: var(--text-primary, var(--text, #15202d));
+  background: var(--bg-primary, var(--page, #fff));
+  border: 1px solid var(--border-primary, var(--line, #cbd5e1));
+  border-radius: 14px;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 25%);
+  box-sizing: border-box;
+  width: min(34rem, calc(100% - 22px));
+  max-height: min(33rem, calc(100dvh - 28px));
+  padding: 0;
+  overflow: hidden;
+}
+
+.dialog[open] { display: flex; flex-direction: column; }
+.dialog::backdrop { background: rgb(0 0 0 / 46%); }
+
+.header, .footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.header h2 { margin: 0; font-size: 1rem; }
+.dialog button {
+  min-height: 42px;
+  max-width: 100%;
+  padding: 4px 9px;
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--border-primary, var(--line, #cbd5e1));
+  border-radius: 7px;
+  background: var(--bg-secondary, var(--page, #fff));
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.dialog button:disabled { opacity: .55; cursor: default; }
+.input {
+  box-sizing: border-box;
+  margin: 0 14px 8px;
+  min-height: 44px;
+  padding: 8px 10px;
+  background: var(--bg-secondary, var(--page, #fff));
+  color: inherit;
+  font: inherit;
+  font-size: 1rem;
+  border: 1px solid var(--border-primary, var(--line, #cbd5e1));
+  border-radius: 7px;
+}
+.input:focus-visible, .dialog button:focus-visible { outline: 2px solid var(--accent-primary, var(--accent, #3663aa)); outline-offset: -1px; }
+.list { margin: 0; padding: 0 7px; list-style: none; overflow: auto; overscroll-behavior: contain; }
+.item {
+  display: grid;
+  gap: 2px;
+  align-content: center;
+  min-height: 46px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.item[aria-selected='true'] { background: var(--bg-hover, var(--accent-soft, #d8e8fc)); }
+.item span, .footer span, .empty { color: var(--text-secondary, var(--muted, #475569)); font-size: .85rem; }
+.footer { border-top: 1px solid var(--border-primary, var(--line, #cbd5e1)); flex-wrap: wrap; }
+.footer button { color: var(--accent-primary, var(--accent, #3663aa)); }
+.footer span { overflow-wrap: anywhere; }
+.empty, .error { padding: 8px 14px; margin: 0; }
+.error { color: var(--color-error, #b91c1c); }

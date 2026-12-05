@@ -5,8 +5,8 @@
 // pdf.js 本身由 extractPdfText 按需加载。
 // ================================
 
-import { documentFormat } from '../reading/article';
-import { extractEpubText } from '../reading/epub';
+import { documentFormat, type DocumentFormat } from '../reading/article';
+import { extractEpubText } from '@code-reader/reading-formats/epub';
 import { extractPdfText } from '../reading/pdf';
 
 export interface ExtractedDocument {
@@ -21,7 +21,10 @@ export interface ExtractedDocument {
 export async function extractDocumentText(file: File): Promise<ExtractedDocument | null> {
   const format = documentFormat(file);
   if (!format) return null;
-  const data = new Uint8Array(await file.arrayBuffer());
+  return extractDocumentTextFromBytes(new Uint8Array(await file.arrayBuffer()), format);
+}
+
+export async function extractDocumentTextFromBytes(data: Uint8Array, format: DocumentFormat): Promise<ExtractedDocument> {
   if (format === 'pdf') return { text: await extractPdfText(data) };
   const { title, text } = await extractEpubText(data);
   return { text, ...(title ? { title } : {}) };

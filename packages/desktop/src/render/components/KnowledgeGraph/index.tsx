@@ -5,7 +5,11 @@
 // 图层：笔记图谱（双向链接与 AI 关联）/ 实体图谱（AI 抽取的人物、组织、概念等实体及其关系，可叠加来源条目）
 // ================================
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { attachmentMimeType } from '@code-reader/reading-formats/attachments';
+import type { BookmarkTarget } from '@code-reader/vault-views/bookmarks';
+import { useGraphBookmarkQuery } from '@code-reader/vault-views/graph-bookmark';
+import { pruneGraph } from '@code-reader/vault-views/graph-neighborhood';
 import { Network, Search, SlidersHorizontal, X } from 'lucide-react';
 import type { LinkIndex, RelatedLink } from '../../lib/links';
 import { displayTitle } from '../../lib/links/link-index';
@@ -20,6 +24,7 @@ import { useEntityGraph } from '../../lib/entities/useEntityGraph';
 import { requestExtractAllEntities } from '../../lib/agent/actions';
 import { LibraryAiButton } from '../AgentActivity/LibraryAiButton';
 import { useTaskTypeRunning } from '../AgentActivity/activity';
+import { VaultQueryContext } from '../../lib/vault-query/context';
 import { EntityRelationList } from '../EntityRelations/EntityRelationList';
 import GraphCanvas from './GraphCanvas';
 import { localGraph, matchesQuery, normalizeQuery } from './graph-data';
@@ -46,6 +51,8 @@ export interface KnowledgeGraphProps {
   onOpenSettings?: () => void;
   /** 嵌入侧边栏的紧凑样式：无图例、无实体图层，筛选项折叠 */
   compact?: boolean;
+  bookmark?: Extract<BookmarkTarget, { kind: 'graph' }>;
+  queryCount?: number;
 }
 
 const DEPTHS = [1, 2, 3] as const;
@@ -73,12 +80,16 @@ const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   onCreateNote,
   onOpenSettings,
   compact = false,
+  bookmark,
+  queryCount = 0,
 }) => {
   const [query, setQuery] = useState('');
   const [layer, setLayer] = useState<GraphLayer>('links');
-  const [showOrphans, setShowOrphans] = useState(false);
-  const [showUnresolved, setShowUnresolved] = useState(true);
-  const [showRelated, setShowRelated] = useState(true);
+  const [showOrphans, setShowOrphans] = useState(bookmark?.options?.orphans ?? false);
+  const [showUnresolved, setShowUnresolved] = useState(bookmark?.options?.unresolved ?? true);
+  const [showAttachments, setShowAttachments] = useState(bookmark?.options?.attachments ?? true);
+  const [savedFilter, setSavedFilter] = useState(bookmark?.value ?? '');
+  const [showRelated, setShowRelated] = useState(!bookmark?.value && !bookmark?.options);
   const [sharedEntitiesOnly, setSharedEntitiesOnly] = useState(false);
   const [showEntitySources, setShowEntitySources] = useState(false);
   const [depth, setDepth] = useState<Depth>(1);
@@ -94,6 +105,19 @@ const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   const showItemNodes = showEntitySources || mode === 'local';
   const entityGraph = useEntityGraph(showEntities);
   const extractingEntities = useTaskTypeRunning('extract-entities');
+  const vault = useContext(VaultQueryContext);
+  const activeFilter = !showEntities && mode === 'global' ? savedFilter : '';
+  const { matches: matchedNodes, pending: filtering, error: filterError } = useGraphBookmarkQuery(activeFilter, queryCount, vault?.subscribe);
+
+  useEffect(() => {
+    if (!bookmark) return;
+    setSavedFilter(bookmark.value);
+    setLayer('links');
+    setShowOrphans(bookmark.options?.orphans ?? false);
+    setShowUnresolved(bookmark.options?.unresolved ?? true);
+    setShowAttachments(bookmark.options?.attachments ?? true);
+    setShowRelated(!bookmark.value && !bookmark.options);
+  }, [bookmark]);
 
   useEffect(() => {
     setSearchFocusId(undefined);
@@ -128,9 +152,15 @@ const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   ]);
 
   const graph = useMemo(() => {
-    if (!fullGraph || mode === 'global') return fullGraph;
-    return focusId ? localGraph(fullGraph, focusId, depth) : null;
-  }, [fullGraph, mode, focusId, depth]);
+    if (!fullGraph || (activeFilter && (filtering || !matchedNodes))) return null;
+    let visible = fullGraph;
+    if (!showEntities && (!showAttachments || activeFilter)) {
+      visible = pruneGraph(visible, (node) => (!activeFilter || Boolean(matchedNodes?.has(node.id)) || node.type === 'unresolved') &&
+        (showAttachments || node.id === focusId || !attachmentMimeType(node.title)),
+      (node) => node.id === focusId || (node.type !== 'unresolved' && (mode === 'local' || showOrphans)));
+    }
+    return mode === 'global' ? visible : focusId ? localGraph(visible, focusId, depth) : null;
+  }, [fullGraph, mode, focusId, depth, showEntities, showAttachments, activeFilter, filtering, matchedNodes, showOrphans]);
 
   const nodesById = useMemo(
     () => new Map(graph?.nodes.map((node) => [node.id, node])),
@@ -176,7 +206,11 @@ const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     selectedEntity && entityGraph.data ? relationsOfEntity(entityGraph.data, selectedEntity.id) : [];
 
   let emptyHint: string | null = null;
-  if (showEntities && !entityGraph.data) {
+  if (filterError || filtering) {
+    emptyHint = filterError || '正在筛选图谱…';
+  } else if (activeFilter && !graph?.nodes.length) {
+    emptyHint = '筛选范围内没有节点';
+  } else if (showEntities && !entityGraph.data) {
     emptyHint = entityGraph.error ? `实体加载失败：${entityGraph.error}` : '正在加载实体…';
   } else if (!graph) {
     emptyHint = showEntities ? '当前条目还没有实体。可在条目详情的「AI 解读」中提取' : '打开一个条目以查看它的局部图谱';
@@ -310,6 +344,9 @@ const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
             </>
           ) : (
             <>
+              {activeFilter && <button type="button" className={styles.actionButton} onClick={() => setSavedFilter('')}>
+                清除书签筛选 {activeFilter}
+              </button>}
               {mode === 'global' && (
                 <label className={styles.toggle}>
                   <input
@@ -328,6 +365,9 @@ const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
                 />
                 显示未创建的链接
               </label>
+              {!compact && <label className={styles.toggle}>
+                <input type="checkbox" checked={showAttachments} onChange={(event) => setShowAttachments(event.target.checked)} />显示附件
+              </label>}
               <label className={styles.toggle}>
                 <input
                   type="checkbox"

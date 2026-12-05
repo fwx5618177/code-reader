@@ -6,12 +6,33 @@
 import { ipcMain } from 'electron';
 import { getSQLiteService, type FTSResult } from './sqlite';
 import { parseTransactionStatements } from './statements';
+import { FILE_SOURCE_CONFLICT, type DocumentWrite, type StorageWrite } from '../../shared/document-write';
+import { hashContent } from '../../render/lib/core/delta/content-hasher';
+import { getWorkspaceManager } from '../workspace/workspace-manager';
 
 /**
  * Register all database-related IPC handlers
  */
 export function registerDatabaseHandlers(): void {
   const sqlite = getSQLiteService();
+  const forWrite = (write?: StorageWrite) => {
+    if (!write || typeof write !== 'object') return null;
+    const manager = getWorkspaceManager();
+    if ('expectedWorkspaceId' in write && write.expectedWorkspaceId !== manager.getCurrent().id) {
+      throw new Error('当前知识库已切换，请切回原知识库后重试');
+    }
+    if ('expectedFolderId' in write && !sqlite.get('SELECT 1 FROM folders WHERE id = ? AND is_deleted = 0', [write.expectedFolderId])) {
+      throw new Error('所选文件夹已不存在，请重新选择');
+    }
+    const id = 'folderId' in write ? write.folderId : write.itemId;
+    return typeof id === 'string' ? manager.getActiveVault() : null;
+  };
+  const guarded = (write?: StorageWrite): write is DocumentWrite =>
+    Boolean(write && typeof write === 'object' && 'itemId' in write && typeof write.itemId === 'string' && write.baseHash);
+  const checkDocument = (write: DocumentWrite): void => {
+    const current = sqlite.get<{ content: string | null }>('SELECT content FROM knowledge_items WHERE id = ? AND is_deleted = 0', [write.itemId]);
+    if (!current || hashContent(current.content ?? '') !== write.baseHash) throw new Error(FILE_SOURCE_CONFLICT);
+  };
 
   // ================================
   // Lifecycle Handlers
@@ -50,9 +71,12 @@ export function registerDatabaseHandlers(): void {
   /**
    * Execute a write query (INSERT, UPDATE, DELETE)
    */
-  ipcMain.handle('db:run', async (_event, sql: string, params?: unknown[]) => {
+  ipcMain.handle('db:run', async (_event, sql: string, params?: unknown[], write?: StorageWrite) => {
     try {
-      const result = sqlite.run(sql, params);
+      const vault = forWrite(write);
+      const run = () => sqlite.run(sql, params);
+      const result = vault && write ? vault.write(write, run)
+        : guarded(write) ? sqlite.transaction(() => { checkDocument(write); return run(); }) : run();
       return {
         changes: result.changes,
         lastInsertRowid: Number(result.lastInsertRowid),
@@ -66,15 +90,18 @@ export function registerDatabaseHandlers(): void {
   /**
    * 在同一个事务中依次执行多条写语句：任一失败则全部回滚
    */
-  ipcMain.handle('db:transaction', async (_event, statements: unknown) => {
+  ipcMain.handle('db:transaction', async (_event, statements: unknown, write?: StorageWrite) => {
     try {
       const parsed = parseTransactionStatements(statements);
-      return sqlite.transaction(() =>
-        parsed.map(({ sql, params }) => {
-          const result = sqlite.run(sql, params);
-          return { changes: result.changes, lastInsertRowid: Number(result.lastInsertRowid) };
-        })
-      );
+      const run = () => parsed.map(({ sql, params }) => {
+        const result = sqlite.run(sql, params);
+        return { changes: result.changes, lastInsertRowid: Number(result.lastInsertRowid) };
+      });
+      const vault = forWrite(write);
+      return vault && write ? vault.write(write, run) : sqlite.transaction(() => {
+        if (guarded(write)) checkDocument(write);
+        return run();
+      });
     } catch (error) {
       console.error('[DB:IPC] Transaction error:', error);
       throw error;

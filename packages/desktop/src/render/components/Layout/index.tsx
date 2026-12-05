@@ -10,6 +10,7 @@ import TitleBar from '../TitleBar';
 import Ribbon from '../Ribbon';
 import PluginStatusBar from '../PluginHost/PluginStatusBar';
 import { AppMode, SidebarPanel } from '../../types/app-modes';
+import type { NavigationControls } from '../../hooks/useNavigationHistory';
 import styles from './Layout.module.scss';
 
 // ================================
@@ -29,6 +30,11 @@ interface LayoutProps {
   onModeChange?: (mode: AppMode) => void;
   /** 打开搜索回调 */
   onOpenSearch?: () => void;
+  onOpenBookmarks?: () => void;
+  onOpenWorkspaceLayouts?: () => void;
+  onOpenQuickSwitcher?: () => void;
+  quickSwitcherAvailable?: boolean;
+  navigation?: NavigationControls;
   /** 打开设置回调 */
   onOpenSettings?: () => void;
   /** 打开使用指南 */
@@ -63,6 +69,11 @@ const Layout: React.FC<LayoutProps> = ({
   currentMode = 'knowledge',
   onModeChange,
   onOpenSearch,
+  onOpenBookmarks,
+  onOpenWorkspaceLayouts,
+  onOpenQuickSwitcher,
+  quickSwitcherAvailable,
+  navigation,
   onOpenSettings,
   onOpenGuide,
   onEnterFocusMode,
@@ -86,6 +97,7 @@ const Layout: React.FC<LayoutProps> = ({
         onModeChange={handleModeChange}
         onEnterFocusMode={onEnterFocusMode}
         isInFocusMode={isInFocusMode}
+        navigation={navigation}
       />
 
       {/* 主容器 */}
@@ -100,6 +112,10 @@ const Layout: React.FC<LayoutProps> = ({
           onOpenSettings={onOpenSettings}
           onOpenGuide={onOpenGuide}
           onOpenSearch={onOpenSearch}
+          onOpenBookmarks={onOpenBookmarks}
+          onOpenWorkspaceLayouts={onOpenWorkspaceLayouts}
+          onOpenQuickSwitcher={onOpenQuickSwitcher}
+          quickSwitcherAvailable={quickSwitcherAvailable}
         />
 
         {/* 内容区域 */}

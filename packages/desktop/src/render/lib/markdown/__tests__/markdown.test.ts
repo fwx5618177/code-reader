@@ -107,12 +107,48 @@ describe('Markdown 往返', () => {
   });
 });
 
+describe('知识库查询块预览', () => {
+  it('只把 Markdown 的 query 围栏变成安全的查询占位符，默认保留代码块', () => {
+    const query = 'content:"<img src=x onerror=alert(1)>"';
+    const content = `# 概览\n\n\`\`\`query\n${query}\n\`\`\`\n\n\`\`\`text\n原始代码\n\`\`\`\n\n<pre data-language="query">伪造</pre>`;
+    const container = document.createElement('div');
+    const options = { queryBlocks: true, legacyHtml: false };
+    container.innerHTML = renderContentToHtml(content, 'markdown', options).html;
+    expect(container.querySelectorAll('[data-vault-query]')).toHaveLength(1);
+    expect(container.querySelector<HTMLElement>('[data-vault-query]')?.dataset.vaultQuery).toBe(query);
+    expect(container.querySelector('pre[data-language="text"]')?.textContent).toBe('原始代码');
+    expect(container.querySelector('img, [onerror]')).toBeNull();
+    expect(renderContentToHtml(content, 'markdown').html).toContain('<pre data-language="query">');
+    const legacy = '<pre data-language="query"><code>旧版内容</code></pre>';
+    const legacyOptions = { queryBlocks: true };
+    expect(renderContentToHtml(legacy, 'markdown', legacyOptions).html).not.toContain('data-vault-query');
+  });
+
+  it('启用查询的预览也能识别 Markdown 嵌入中的查询围栏', () => {
+    const content = '# 总览\n\n![[项目]]';
+    const options = {
+      queryBlocks: true,
+      resolveEmbed: () => ({ kind: 'note', title: '项目', format: 'markdown', content: '```query\n[状态:进行中]\n```' } as const),
+    };
+    const { html } = renderContentToHtml(content, 'markdown', options);
+    const container = document.createElement('div');
+    container.innerHTML = html;
+    expect(container.querySelector<HTMLElement>('.wiki-embed-content [data-vault-query]')?.dataset.vaultQuery).toBe('[状态:进行中]');
+  });
+});
+
 describe('格式兼容', () => {
   it('识别并转换旧版 HTML 内容', () => {
     const html = '<h1>标题</h1><p>正文 <strong>粗体</strong></p>';
     expect(isLegacyHtml(html)).toBe(true);
     expect(isLegacyHtml('# 标题')).toBe(false);
     expect(serializeMarkdown(parseContent(html, 'markdown'))).toBe('# 标题\n\n正文 **粗体**\n');
+  });
+
+  it('文件原文中的 HTML 不触发旧版数据库笔记迁移', () => {
+    const markdown = '<div data-owner="me">Intro</div>\n\n# Markdown 标题\n\n[链接](https://example.org)\n';
+    expect(serializeMarkdown(parseContent(markdown, 'markdown', { legacyHtml: false }))).toBe(markdown);
+    expect(serializePlainText(parseContent('<p>纯文本</p>', 'plain', { legacyHtml: false }))).toBe('<p>纯文本</p>');
   });
 
   it('纯文本按行往返，不解释 Markdown', () => {

@@ -29,10 +29,10 @@ export class CommonMarkParser {
   /**
    * 解析 Markdown 文本
    */
-  parse(input: string): ParseResult {
+  parse(input: string, { linkDestinations = false } = {}): ParseResult {
     const startTime = performance.now();
 
-    const { document, warnings, references, abbreviations } = new BlockParser(this.options).parse(input);
+    const { document, warnings, references, abbreviations } = new BlockParser(this.options, linkDestinations).parse(input);
     return { document, duration: performance.now() - startTime, warnings, references, abbreviations };
   }
 

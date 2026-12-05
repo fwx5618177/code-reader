@@ -5,6 +5,7 @@
 
 import type { ContentFormat } from '../markdown';
 import type { KnowledgeItem } from '../../types/knowledge';
+import { isStructuredFile } from '@code-reader/reading-formats/document-extensions';
 
 /** 可渲染的正文 */
 export interface ArticleSource {
@@ -67,6 +68,7 @@ export function documentFormat(file: { name: string; type?: string }): DocumentF
 export function resolveArticle(
   item: Pick<KnowledgeItem, 'type' | 'title' | 'content' | 'filePath' | 'mimeType'>
 ): ArticleSource | null {
+  if (item.type === 'note' && isStructuredFile(item.title)) return null;
   if (!item.content || !item.content.trim()) return null;
   if (item.filePath && documentFormat({ name: item.filePath, type: item.mimeType })) return null;
   const format: ContentFormat =

@@ -5,20 +5,24 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Archive, DatabaseBackup, Download, FolderOpen, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { dailyNoteLocaleNames, saveDailyNoteSettings, type DailyNoteLocale } from '@code-reader/vault-views/daily-notes';
+import { mergeObsidianBookmarks } from '@code-reader/vault-views/obsidian-bookmarks';
 import type { BackupFileInfo, ImportSource, ImportSourceKind } from '../../types/electron';
 import { knowledgeRepository } from '../../lib/knowledge/repository';
 import { folderRepository } from '../../lib/folders/repository';
 import { notifyKnowledgeChanged } from '../../lib/knowledge/changes';
 import { workspaceService } from '../../services/workspaceService';
-import { IMPORT_SOURCE_LABELS, parseImportSource, runImport, type ImportResult } from '../../lib/transfer/importer';
+import { applyObsidianImportConfiguration, IMPORT_SOURCE_LABELS, parseImportSource, runImport, type ImportResult } from '../../lib/transfer/importer';
+import { parseObsidianVault } from '../../lib/transfer/obsidian';
 import { writeExport, type ExportFormat, type ExportResult } from '../../lib/transfer/exporter';
 import type { ImportPlan } from '../../lib/transfer/types';
 import { ConfirmDialog } from '../InputDialog';
+import { WebsitePublicationSettings } from './WebsitePublicationSettings';
 import settingsStyles from './SettingsPanel.module.scss';
 import styles from './DataSettings.module.scss';
 
 const IMPORT_KINDS: Array<{ kind: ImportSourceKind; description: string }> = [
-  { kind: 'obsidian', description: '选择库文件夹：Markdown 笔记、附件、文件夹、标签与 [[链接]]' },
+  { kind: 'obsidian', description: '选择库文件夹：Markdown 笔记、附件、链接、书签和日记设置' },
   { kind: 'notion', description: '选择“Markdown & CSV”导出的 .zip：页面、图片、数据库表格' },
   { kind: 'evernote', description: '选择 .enex 文件（可多选）：笔记、图片与附件、标签、来源网址' },
   { kind: 'json', description: '选择本应用导出的 knowledge-export.json，完整还原条目与附件' },
@@ -26,9 +30,9 @@ const IMPORT_KINDS: Array<{ kind: ImportSourceKind; description: string }> = [
 
 type ImportState =
   | { phase: 'idle' }
-  | { phase: 'preview'; source: ImportSource; plan: ImportPlan }
+  | { phase: 'preview'; source: ImportSource; plan: ImportPlan; basePlan?: ImportPlan; dateLocale?: DailyNoteLocale }
   | { phase: 'running'; label: string; done: number; total: number }
-  | { phase: 'done'; result: ImportResult };
+  | { phase: 'done'; result: ImportResult; workspaceId?: string; dailyNotesApplied?: boolean; bookmarksApplied?: boolean };
 
 type ExportState =
   | { phase: 'idle' }
@@ -100,18 +104,35 @@ export const DataSettings: React.FC = () => {
       const source = await window.electron.transfer.pickImportSource(kind);
       if (!source) return;
       try {
-        const plan = parseImportSource(source);
-        if (plan.entries.length === 0) {
+        const basePlan = source.kind === 'obsidian' ? parseObsidianVault(source.files) : undefined;
+        const plan = basePlan ? applyObsidianImportConfiguration(basePlan, source) : parseImportSource(source);
+        if (plan.entries.length === 0 && !plan.obsidianBookmarks?.entries.length && (source.obsidianProfiles?.length ?? 0) <= 1) {
           await window.electron.transfer.finishImport(source.id);
-          setError(['没有找到可导入的内容', ...plan.warnings].join('；'));
+          setError(['没有找到可导入的内容', ...plan.warnings, ...(plan.obsidianBookmarks?.issues ?? [])].join('；'));
           return;
         }
-        setImportState({ phase: 'preview', source, plan });
+        setImportState({ phase: 'preview', source, plan, basePlan });
       } catch (e) {
         await window.electron.transfer.finishImport(source.id);
         throw e;
       }
     });
+
+  const chooseObsidianProfile = (profile?: string) => {
+    if (importState.phase !== 'preview' || !importState.basePlan) return;
+    const { source, basePlan, dateLocale } = importState;
+    void run(async () => {
+      const configuration = await window.electron.transfer.selectObsidianImportProfile(source.id, profile);
+      const next = { ...source, obsidianDailyNotes: undefined, obsidianDailyNotesError: undefined, obsidianBookmarks: undefined,
+        obsidianBookmarksError: undefined, obsidianProfile: undefined, ...configuration };
+      setImportState({ ...importState, source: next, plan: applyObsidianImportConfiguration(basePlan, next, dateLocale) });
+    });
+  };
+
+  const chooseObsidianDateLocale = (dateLocale?: DailyNoteLocale) => {
+    if (importState.phase !== 'preview' || !importState.basePlan) return;
+    setImportState({ ...importState, dateLocale, plan: applyObsidianImportConfiguration(importState.basePlan, importState.source, dateLocale) });
+  };
 
   const cancelImport = () => {
     if (importState.phase === 'preview') void window.electron.transfer.finishImport(importState.source.id);
@@ -125,10 +146,10 @@ export const DataSettings: React.FC = () => {
       const label = `正在导入 ${IMPORT_SOURCE_LABELS[source.kind]}`;
       setImportState({ phase: 'running', label, done: 0, total: plan.entries.length });
       try {
-        const result = await runImport(source, plan, ({ done, total }) =>
-          setImportState({ phase: 'running', label, done, total })
-        );
-        setImportState({ phase: 'done', result });
+        const workspaceId = source.kind === 'obsidian' ? (await workspaceService.getCurrent()).id : undefined;
+        const report = ({ done, total }: { done: number; total: number }) => setImportState({ phase: 'running', label, done, total });
+        const result = workspaceId ? await runImport(source, plan, report, workspaceId) : await runImport(source, plan, report);
+        setImportState({ phase: 'done', result, workspaceId });
       } catch (e) {
         setImportState({ phase: 'idle' });
         throw e;
@@ -136,6 +157,33 @@ export const DataSettings: React.FC = () => {
         await window.electron.transfer.finishImport(source.id);
         notifyKnowledgeChanged();
       }
+    });
+  };
+
+  const applyImportedDailyNotes = () => {
+    if (importState.phase !== 'done' || !importState.workspaceId || importState.dailyNotesApplied || !importState.result.dailyNotes) return;
+    const { workspaceId, result: { dailyNotes } } = importState;
+    void run(async () => {
+      if ((await workspaceService.getCurrent()).id !== workspaceId) {
+        throw new Error('知识库已切换，请回到导入时的知识库应用日记设置。');
+      }
+      saveDailyNoteSettings(workspaceId, dailyNotes.options, undefined, dailyNotes.savedPaths);
+      setImportState({ ...importState, dailyNotesApplied: true });
+      setNotice('已应用导入的日记设置。');
+    });
+  };
+
+  const applyImportedBookmarks = () => {
+    if (importState.phase !== 'done' || !importState.workspaceId || importState.bookmarksApplied ||
+      !importState.result.obsidianBookmarks?.entries.length) return;
+    const { workspaceId, result: { obsidianBookmarks } } = importState;
+    void run(async () => {
+      if ((await workspaceService.getCurrent()).id !== workspaceId) {
+        throw new Error('知识库已切换，请回到导入时的知识库导入书签。');
+      }
+      const { added, duplicates } = mergeObsidianBookmarks(workspaceId, obsidianBookmarks.entries);
+      setImportState({ ...importState, bookmarksApplied: true });
+      setNotice(`已导入 ${added} 条书签，跳过 ${duplicates} 条重复书签。`);
     });
   };
 
@@ -191,6 +239,14 @@ export const DataSettings: React.FC = () => {
   };
 
   const summary = importState.phase === 'preview' ? summarizePlan(importState.plan) : null;
+  const dailyNoteSuggestion = importState.phase === 'done' && importState.workspaceId && !importState.dailyNotesApplied
+    ? importState.result.dailyNotes?.options : undefined;
+  const bookmarkPreview = importState.phase === 'preview' ? importState.plan.obsidianBookmarks : undefined;
+  const bookmarkResult = importState.phase === 'done' ? importState.result.obsidianBookmarks : undefined;
+  const bookmarkSuggestion = importState.phase === 'done' && importState.workspaceId && !importState.bookmarksApplied
+    ? bookmarkResult?.entries.length ?? 0 : 0;
+  const importWarnings = importState.phase === 'preview' ? [...importState.plan.warnings, ...(bookmarkPreview?.issues ?? [])]
+    : importState.phase === 'done' ? [...importState.result.warnings, ...(bookmarkResult?.issues ?? [])] : [];
   const running = importState.phase === 'running' || exportState.phase === 'running';
 
   return (
@@ -216,15 +272,33 @@ export const DataSettings: React.FC = () => {
             <p>
               将导入 {summary.notes} 篇笔记、{summary.attachments} 个附件，{summary.tags} 个标签，{summary.folders} 个文件夹
             </p>
-            {importState.plan.warnings.length > 0 && (
+            {(importState.source.obsidianProfiles?.length ?? 0) > 1 && <label>Obsidian 配置目录
+              <select disabled={busy} value={importState.source.obsidianProfile ?? ''}
+                onChange={(event) => chooseObsidianProfile(event.currentTarget.value || undefined)}>
+                <option value="">仅复制笔记和附件</option>
+                {importState.source.obsidianProfiles?.map((name) => <option key={name}>{name}</option>)}
+              </select>
+            </label>}
+            {importState.source.obsidianDailyNotes !== undefined && <label>Obsidian 日记日期区域
+              <select disabled={busy} value={importState.dateLocale ?? ''} onChange={(event) => {
+                const locale = event.currentTarget.value as DailyNoteLocale | '';
+                chooseObsidianDateLocale(locale || undefined);
+              }}>
+                <option value="">默认（读取 Obsidian 设置，否则使用美国英语）</option>
+                {Object.entries(dailyNoteLocaleNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>}
+            {importState.plan.dailyNotes && <p>已识别 Obsidian 日记设置。导入后可以选择应用。</p>}
+            {!!bookmarkPreview?.entries.length && <p>已识别 {bookmarkPreview.entries.length} 条 Obsidian 书签。复制完成后可以选择导入。</p>}
+            {importWarnings.length > 0 && (
               <ul className={styles.warnings}>
-                {importState.plan.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
+                {importWarnings.map((warning, index) => (
+                  <li key={index}>{warning}</li>
                 ))}
               </ul>
             )}
             <div className={styles.actions}>
-              <button className={`${settingsStyles.actionButton} ${settingsStyles.saveBtn}`} disabled={busy} onClick={startImport}>
+              <button className={`${settingsStyles.actionButton} ${settingsStyles.saveBtn}`} disabled={busy || (!summary.notes && !summary.attachments && !bookmarkPreview?.entries.length)} onClick={startImport}>
                 <Upload size={14} />
                 <span>开始导入</span>
               </button>
@@ -252,10 +326,10 @@ export const DataSettings: React.FC = () => {
               {importState.result.folderName}」
               {importState.result.renamed > 0 && `，${importState.result.renamed} 个因重名加了序号`}。
             </p>
-            {[...importState.result.warnings, ...importState.result.failed.map((f) => `${f.key}：${f.error}`)].length > 0 && (
+            {importWarnings.length + importState.result.failed.length > 0 && (
               <ul className={styles.warnings}>
-                {importState.result.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
+                {importWarnings.map((warning, index) => (
+                  <li key={index}>{warning}</li>
                 ))}
                 {importState.result.failed.map((failure) => (
                   <li key={failure.key}>
@@ -264,9 +338,26 @@ export const DataSettings: React.FC = () => {
                 ))}
               </ul>
             )}
-            <button className={`${settingsStyles.actionButton} ${settingsStyles.testBtn}`} onClick={() => setImportState({ phase: 'idle' })}>
-              <span>继续导入</span>
-            </button>
+            {dailyNoteSuggestion && (
+              <p>日记目录「{dailyNoteSuggestion.directory}」，日期格式「{dailyNoteSuggestion.format}」
+                {dailyNoteSuggestion.template && `，模板「${dailyNoteSuggestion.template}」`}。</p>
+            )}
+            {bookmarkSuggestion > 0 && <p>可导入 {bookmarkSuggestion} 条书签。</p>}
+            <div className={styles.actions}>
+              {dailyNoteSuggestion && (
+                <button className={`${settingsStyles.actionButton} ${settingsStyles.testBtn}`} disabled={busy || running} onClick={applyImportedDailyNotes}>
+                  <span>应用日记设置</span>
+                </button>
+              )}
+              {bookmarkSuggestion > 0 && (
+                <button className={`${settingsStyles.actionButton} ${settingsStyles.testBtn}`} disabled={busy || running} onClick={applyImportedBookmarks}>
+                  <span>导入书签</span>
+                </button>
+              )}
+              <button className={`${settingsStyles.actionButton} ${settingsStyles.testBtn}`} disabled={busy || running} onClick={() => setImportState({ phase: 'idle' })}>
+                <span>继续导入</span>
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -307,6 +398,8 @@ export const DataSettings: React.FC = () => {
           </div>
         )}
       </div>
+
+      <WebsitePublicationSettings disabled={busy || running} run={run} />
 
       <div className={settingsStyles.section}>
         <h3 className={settingsStyles.sectionTitle}>备份与恢复</h3>

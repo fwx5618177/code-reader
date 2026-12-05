@@ -54,6 +54,7 @@ export const SidebarSearch: React.FC<SidebarSearchProps> = ({ placeholder, filte
               key={hit.id}
               type="button"
               className={`${styles.hit} ${hit.id === selectedId ? styles.hitSelected : ''}`}
+              data-page-preview-item={hit.id}
               onClick={() => onOpenItem(hit.id)}
             >
               <span className={styles.hitTitle}>

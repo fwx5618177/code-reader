@@ -1,17 +1,5 @@
-# 发布：构建安装包并发布到 GitHub Release（仓库首页右侧 Releases 可见）。
-# 触发方式：
-# - 推送 v* 标签（如 git tag v0.2.0 && git push origin v0.2.0）
-# - Actions → Release → Run workflow，填写版本号（如 0.2.0），自动在当前提交上打 v0.2.0 标签
-# 版本号带 “-”（如 0.2.0-beta.1）时发布为预发布版本。
-#
-# 目前只构建 macOS（Apple 芯片 arm64）。其他平台在 build 的 matrix 中添加，
-# 并在 packages/desktop/electron-builder.json 中配置对应 target。
-# 自动更新（electron-updater）读取 Release 中的 latest-mac.yml；以后加 Intel Mac 时须在同一次 electron-builder
-# 运行中同时打 x64 与 arm64，生成包含两种架构的一份 latest-mac.yml（分开构建会互相覆盖）。
-#
-# 代码签名可选，未配置时产出 ad-hoc 签名的安装包（见 packages/desktop/scripts/adhoc-sign.mjs）：
-# - macOS 签名：CSC_LINK（.p12 的 base64 或下载地址）、CSC_KEY_PASSWORD
-# - macOS 公证：APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID
+# 推送版本标签会发布已核验的安装包。手动触发默认只收集和验证产物。
+# 两种 Mac 架构必须在一次 electron-builder 调用中构建，共用 latest-mac.yml。
 name: Release
 
 on:
@@ -23,12 +11,16 @@ on:
         description: '版本号（不带 v，如 0.2.0；带 - 为预发布，如 0.2.0-beta.1）'
         required: true
         type: string
+      publish:
+        description: '验证通过后发布 GitHub Release'
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}-${{ inputs.version }}
+  group: release-${{ github.event_name == 'push' && github.ref_name || format('v{0}', inputs.version) }}
   cancel-in-progress: false
 
 env:
@@ -50,23 +42,17 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
-          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
             version="${GITHUB_REF_NAME#v}"
           else
-            version="${INPUT_VERSION#v}"
+            version="${INPUT_VERSION}"
           fi
-          if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+          if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
             echo "::error::版本号无效：${version}（应为 1.2.3 或 1.2.3-beta.1）"
             exit 1
           fi
           tag="v${version}"
-          # 手动触发时标签必须是新的，避免覆盖已发布的版本
-          if [ "${GITHUB_REF_TYPE}" != "tag" ] && gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" > /dev/null 2>&1; then
-            echo "::error::标签 ${tag} 已存在，请换一个版本号"
-            exit 1
-          fi
           prerelease=false
           if [[ "${version}" == *-* ]]; then prerelease=true; fi
           {
@@ -93,6 +79,8 @@ jobs:
         run: pnpm typecheck
       - name: 单元测试
         run: pnpm test
+      - name: 验证发布产物校验逻辑
+        run: pnpm --filter @code-reader/desktop exec node --test scripts/__tests__/prepare-release.test.mjs
 
   build:
     name: 构建 ${{ matrix.name }}
@@ -102,10 +90,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-latest 为 Apple 芯片运行器
-          - name: macOS-arm64
-            os: macos-latest
-            target: --mac --arm64
+          - name: macOS
+            platform: mac
+            os: macos-15
+            target: --mac --x64 --arm64
+          - name: Windows-x64
+            platform: win
+            os: windows-2022
+            target: --win --x64
+          - name: Linux-x64
+            platform: linux
+            os: ubuntu-22.04
+            target: --linux --x64
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -115,13 +111,19 @@ jobs:
           cache: pnpm
 
       - name: 安装依赖
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: 安装 Linux 打包与应用启动依赖
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils libarchive-tools libgtk-3-0 libnss3 libasound2 libgbm1 xvfb xauth
 
       - name: 构建子包
         run: pnpm build:libs
 
       - name: 构建应用
-        run: pnpm build:desktop
+        run: pnpm --filter @code-reader/desktop run build
 
       - name: 准备应用目录
         working-directory: packages/desktop
@@ -133,69 +135,217 @@ jobs:
         working-directory: packages/desktop
         shell: bash
         env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_LINK: ${{ matrix.platform == 'mac' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && secrets.CSC_KEY_PASSWORD || '' }}
+          WIN_CSC_LINK: ${{ matrix.platform == 'win' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ matrix.platform == 'win' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ matrix.platform == 'mac' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.platform == 'mac' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.platform == 'mac' && secrets.APPLE_TEAM_ID || '' }}
         run: |
-          # 没有证书时不去钥匙串里自动查找，由 afterPack 钩子做 ad-hoc 签名
-          if [ -z "${CSC_LINK}" ]; then export CSC_IDENTITY_AUTO_DISCOVERY=false; unset CSC_LINK CSC_KEY_PASSWORD; fi
+          if [ -z "${CSC_LINK}" ]; then unset CSC_LINK CSC_KEY_PASSWORD; fi
+          if [ -z "${WIN_CSC_LINK}" ]; then unset WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; fi
+          if [ -z "${CSC_LINK:-}" ] && [ -z "${WIN_CSC_LINK:-}" ]; then export CSC_IDENTITY_AUTO_DISCOVERY=false; fi
           if [ -z "${APPLE_ID}" ]; then unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; fi
-          npx electron-builder ${{ matrix.target }} --publish never
+          pnpm exec electron-builder ${{ matrix.target }} --publish never
+
+      - name: 运行 macOS 打包应用
+        if: matrix.platform == 'mac'
+        working-directory: packages/desktop
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ditto -x -k "release/Code-Reader-${VERSION}-mac-arm64.zip" "$RUNNER_TEMP/code-reader-arm64"
+          node e2e/smoke-packaged.mjs "$RUNNER_TEMP/code-reader-arm64/Code Reader.app/Contents/MacOS/Code Reader"
+
+      - name: 运行 Windows 打包应用
+        if: matrix.platform == 'win'
+        working-directory: packages/desktop
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+          $executables = foreach ($kind in 'setup', 'portable') {
+            $wrapper = Join-Path $env:RUNNER_TEMP "code-reader-win-$kind-wrapper"
+            $app = Join-Path $env:RUNNER_TEMP "code-reader-win-$kind"
+            $installer = "release/Code-Reader-$($env:VERSION)-win-x64-$kind.exe"
+            & $sevenZip x $installer "-o$wrapper" 'app-64.7z' -r | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "无法解包 $installer" }
+            $payload = @(Get-ChildItem $wrapper -Recurse -Filter 'app-64.7z')
+            if ($payload.Count -ne 1) { throw "没有找到唯一的 x64 应用载荷" }
+            & $sevenZip x $payload[0].FullName "-o$app" | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "无法解包 $kind 的 x64 应用载荷" }
+            Join-Path $app 'Code Reader.exe'
+          }
+          node e2e/smoke-packaged.mjs @executables
+
+      - name: 运行 Linux 打包应用
+        if: matrix.platform == 'linux'
+        working-directory: packages/desktop
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          appimage="$PWD/release/Code-Reader-${VERSION}-linux-x86_64.AppImage"
+          (cd "$RUNNER_TEMP" && "$appimage" --appimage-extract > /dev/null)
+          dpkg-deb -x "release/Code-Reader-${VERSION}-linux-amd64.deb" "$RUNNER_TEMP/code-reader-deb"
+          xvfb-run -a node e2e/smoke-packaged.mjs \
+            "$RUNNER_TEMP/squashfs-root/code-reader" \
+            "$RUNNER_TEMP/code-reader-deb/opt/Code Reader/code-reader"
 
       - name: 上传构建产物
         uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.name }}
           if-no-files-found: error
+          compression-level: 0
           path: |
             packages/desktop/release/*.dmg
             packages/desktop/release/*.zip
+            packages/desktop/release/*.exe
+            packages/desktop/release/*.AppImage
+            packages/desktop/release/*.deb
             packages/desktop/release/*.blockmap
-            packages/desktop/release/latest-mac.yml
+            packages/desktop/release/latest*.yml
 
-  release:
-    name: 发布到 GitHub Release
+  verify-mac-intel:
+    name: 运行 Intel Mac 安装包
     needs: [version, build]
-    runs-on: ubuntu-latest
+    runs-on: macos-15-intel
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
       - uses: actions/download-artifact@v8
         with:
-          pattern: installers-*
-          path: installers
-          merge-multiple: true
-
-      - name: 生成校验和与说明
-        working-directory: installers
+          name: installers-macOS
+          path: mac-installers
+      - name: 解压并运行 Intel 版
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          # 缺少更新信息时已安装的应用收不到这个版本
-          test -f latest-mac.yml || { echo "::error::缺少 latest-mac.yml"; exit 1; }
-          sha256sum * > SHA256SUMS.txt
-          cat > ../release-notes.md <<EOF
-          ## 下载
+          ditto -x -k "mac-installers/Code-Reader-${VERSION}-mac-x64.zip" "$RUNNER_TEMP/code-reader-intel"
+          node packages/desktop/e2e/smoke-packaged.mjs "$RUNNER_TEMP/code-reader-intel/Code Reader.app/Contents/MacOS/Code Reader"
 
-          | 平台 | 安装包 |
-          | --- | --- |
-          | macOS（Apple 芯片 M1 / M2 / M3 / M4） | \`Code-Reader-${VERSION}-mac-arm64.dmg\`（或免安装的 \`.zip\`） |
-
-          暂未提供 Intel Mac、Windows、Linux 安装包。\`SHA256SUMS.txt\` 为各文件的校验和；
-          \`latest-mac.yml\` 与 \`.blockmap\` 供应用内的自动更新使用，不需要下载。
-
-          安装包未经 Apple 公证，第一次打开会被拦截：在“应用程序”中右键应用 → **打开**；
-          仍被拦截时到 **系统设置 → 隐私与安全性**，点“仍要打开”。
-          应用启动后会检查新版本（也可以点菜单 **帮助 → 检查更新…**）；未签名的安装包无法在应用内自动安装，
-          会提示前往本页下载新版。
-          EOF
-
-      - uses: softprops/action-gh-release@v3
+  collect:
+    name: 核对安装包和更新索引
+    needs: [version, build, verify-mac-intel]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
-          tag_name: ${{ needs.version.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: Code Reader ${{ needs.version.outputs.version }}
-          prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
-          body_path: release-notes.md
-          generate_release_notes: true
-          files: installers/*
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installers-*
+          path: downloads
+      - name: 核对版本、安装包及 SHA-512
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          node packages/desktop/scripts/prepare-release.mjs "$VERSION" downloads validated-release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: validated-release
+          path: validated-release
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: 发布到 GitHub Release
+    if: github.event_name == 'push' || inputs.publish
+    needs: [version, collect]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: validated-release
+          path: validated-release
+      - name: 上传所有安装包后公开发布
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          (cd validated-release/assets && sha256sum --check SHA256SUMS.txt)
+          verify_tag() {
+            local object kind sha
+            if ! object="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object | [.type, .sha] | @tsv' 2>/dev/null)"; then
+              if [ "$1" = optional ]; then return; fi
+              echo "::error::无法验证标签 $TAG"
+              exit 1
+            fi
+            read -r kind sha <<< "$object"
+            while [ "$kind" = tag ]; do
+              object="$(gh api "repos/$GH_REPO/git/tags/$sha" --jq '.object | [.type, .sha] | @tsv')"
+              read -r kind sha <<< "$object"
+            done
+            if [ "$kind" != commit ] || [ "$sha" != "$GITHUB_SHA" ]; then
+              echo "::error::标签 $TAG 已不指向构建提交"
+              exit 1
+            fi
+          }
+          if [ "$GITHUB_EVENT_NAME" = push ]; then tag_required=required; else tag_required=optional; fi
+          verify_tag "$tag_required"
+
+          # 安装包上传失败时保留草稿。重试只继续同一次运行创建的草稿。
+          marker="<!-- code-reader release ${GITHUB_RUN_ID} ${GITHUB_SHA} -->"
+          if ! gh release view "$TAG" --json databaseId >/dev/null 2>&1; then
+            printf '\n%s\n' "$marker" >> validated-release/release-notes.md
+            flags=(--draft --title "Code Reader $VERSION" --target "$GITHUB_SHA" --generate-notes)
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              flags+=(--verify-tag)
+            elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+              echo "::error::标签 $TAG 已存在，请使用新版本或标签触发"
+              exit 1
+            fi
+            if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+            gh release create "$TAG" "${flags[@]}" --notes-file validated-release/release-notes.md
+          fi
+          release_id="$(gh release view "$TAG" --json databaseId --jq .databaseId)"
+          release_api="repos/$GH_REPO/releases/$release_id"
+          read_draft() {
+            gh api "$release_api" | jq -ec --arg tag "$TAG" --arg marker "$marker" 'select(.draft and .tag_name == $tag and (.body | contains($marker)))'
+          }
+          check_asset() {
+            local item
+            item="$(jq -c --arg name "$name" 'first(.assets[] | select(.name == $name)) // null' <<< "$1")"
+            if [ "$item" = null ]; then return 1; fi
+            if ! jq -e --arg digest "$digest" 'select(.state == "uploaded" and .digest == $digest)' <<< "$item" >/dev/null; then
+              echo "::error::草稿中已有内容不同的 $name" >&2
+              exit 1
+            fi
+          }
+          assets=(validated-release/assets/*)
+          for file in "${assets[@]}"; do
+            name="${file##*/}"
+            digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+            draft="$(read_draft)"
+            if check_asset "$draft"; then continue; fi
+            curl --silent --show-error --fail-with-body --max-time 300 \
+              --request POST \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header 'Content-Type: application/octet-stream' \
+              --data-binary "@$file" \
+              "https://uploads.github.com/$release_api/assets?name=$name" >/dev/null
+          done
+          draft="$(read_draft)"
+          jq -e --argjson count "${#assets[@]}" '.assets | length == $count' <<< "$draft" >/dev/null
+          for file in "${assets[@]}"; do
+            name="${file##*/}"
+            digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+            check_asset "$draft"
+          done
+          verify_tag "$tag_required"
+          gh api --method PATCH "$release_api" -F draft=false -f target_commitish="$GITHUB_SHA" --silent
+          verify_tag required

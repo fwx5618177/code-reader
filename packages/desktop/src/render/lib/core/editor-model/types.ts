@@ -178,6 +178,9 @@ export interface IEditorModel {
    */
   getLastSavedContentHash(): string | null;
 
+  /** 最近一次从存储载入或已确认保存的标题和正文 */
+  getLastSavedDocument(): { title: string; content: string } | null;
+
   /**
    * 标记当前版本为已保存
    */

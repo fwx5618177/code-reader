@@ -40,6 +40,10 @@ class WorkspaceService {
     return this.mutate(() => window.electron.workspace.create(input));
   }
 
+  openFolder(): Promise<WorkspaceInfo | null> {
+    return this.mutate(() => window.electron.workspace.openFolder());
+  }
+
   /** 修改名称与颜色 */
   update(id: string, input: WorkspaceInput): Promise<WorkspaceInfo> {
     return this.mutate(() => window.electron.workspace.update(id, input));

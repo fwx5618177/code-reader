@@ -6,6 +6,7 @@
 import React, { useCallback, useState } from 'react';
 import { Columns2, PanelRightClose, RotateCcw, X } from 'lucide-react';
 import type { PaneIndex, TabGroup } from '../../lib/editor-tabs';
+import { formatShortcutHint, useShortcutLabels } from '../../hooks/useShortcutLabels';
 import styles from './EditorTabs.module.scss';
 import PluginToolbar from '../PluginHost/PluginToolbar';
 
@@ -60,6 +61,7 @@ export const EditorTabs: React.FC<EditorTabsProps> = ({
   onToggleSplit,
   onReopen,
 }) => {
+  const shortcuts = useShortcutLabels();
   // 拖动经过时的插入位置（插入到该下标的标签之前）
   const [dropIndex, setDropIndex] = useState<number | null>(null);
 
@@ -153,7 +155,7 @@ export const EditorTabs: React.FC<EditorTabsProps> = ({
                   event.stopPropagation();
                   onClose(pane, docId);
                 }}
-                title={dirty ? '未保存，关闭前将自动保存 (⌘W)' : '关闭 (⌘W)'}
+                title={formatShortcutHint(dirty ? '未保存，关闭前将自动保存' : '关闭', shortcuts.closeTab)}
                 aria-label={`关闭 ${title}`}
               >
                 <span className={styles.dirtyDot} />
@@ -171,7 +173,7 @@ export const EditorTabs: React.FC<EditorTabsProps> = ({
             className={styles.actionButton}
             onClick={onReopen}
             disabled={!canReopen}
-            title="重新打开关闭的标签 (⌘⇧T)"
+            title={formatShortcutHint('重新打开关闭的标签', shortcuts.reopenTab)}
           >
             <RotateCcw size={14} />
           </button>
@@ -179,7 +181,7 @@ export const EditorTabs: React.FC<EditorTabsProps> = ({
             className={styles.actionButton}
             onClick={onToggleSplit}
             disabled={!isSplit && !group.activeId}
-            title={isSplit ? '关闭分栏 (⌘\\)' : '向右分栏 (⌘\\)'}
+            title={formatShortcutHint(isSplit ? '关闭分栏' : '向右分栏', shortcuts.splitEditor)}
           >
             {isSplit ? <PanelRightClose size={14} /> : <Columns2 size={14} />}
           </button>

@@ -87,6 +87,7 @@ class FolderService {
     const folder = await folderRepository.create({
       name: input.name.trim(),
       parentId: input.parentId ?? null,
+      ...(input.expectedWorkspaceId ? { expectedWorkspaceId: input.expectedWorkspaceId } : {}),
     });
 
     console.log('[FolderService] Folder created:', folder.id);

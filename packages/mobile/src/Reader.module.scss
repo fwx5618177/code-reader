@@ -1,0 +1,40 @@
+.reader { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
+.readerTools { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.readerTools button, .readerTools select, .readerFooter button { min-height: 40px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--accent); padding: 0 10px; }
+.readerTools select { max-width: 58%; }
+.bookTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .8rem; }
+.readerFooter { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 7px 13px calc(7px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--page); }
+.navigation { display: flex; align-items: center; gap: 6px; }
+.navigation button { display: grid; place-items: center; min-width: 40px; padding: 0; }
+.navigation form { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.navigation form span { color: var(--muted); font-size: .82rem; }
+.navigation input { width: 4ch; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); min-height: 36px; font-size: 1rem; text-align: center; }
+.pdfViewport, .epubViewport { min-height: 0; min-width: 0; flex: 1; overflow: auto; overscroll-behavior: contain; }
+.pdfViewport { padding: 10px; background: var(--raise); }
+.pdfCanvas { display: block; width: 100%; height: auto; background: #fff; }
+.pdfText { line-height: 1.7; white-space: pre-wrap; padding: 16px; overflow-wrap: anywhere; user-select: text; }
+.readerMark { padding: 0; color: #1f1805; background: #f8dc70; }
+.readerHighlights { padding: 7px 14px; border-top: 1px solid var(--line); }
+.readerHighlights ul { display: grid; max-height: min(34vh, 16rem); overflow: auto; gap: 4px; margin-block: 6px 0; padding: 0; list-style: none; }
+.readerHighlights li { display: flex; justify-content: space-between; align-items: baseline; gap: 5px; }
+.readerHighlights button { color: var(--accent); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; min-height: 38px; }
+.readerHighlights button:first-child { text-align: start; overflow-wrap: anywhere; }
+.chapter { line-height: 1.8; padding: 18px max(17px, calc((100% - 40rem) / 2)) 37px; overflow-wrap: anywhere; user-select: text; }
+.chapter h1, .chapter h2, .chapter h3 { line-height: 1.3; scroll-margin-block-start: 13px; }
+.chapter img { max-width: 100%; height: auto; }
+.chapter a { color: var(--accent); }
+.chapter pre { white-space: pre-wrap; }
+.chapter table { display: block; overflow: auto; }
+.chapter figure { margin-inline: 0; }
+.mediaPage { padding: 15px 15px calc(15px + env(safe-area-inset-bottom)); display: grid; align-content: start; justify-items: center; width: 100%; height: 100%; overflow: auto; }
+.inlineMedia { display: block; margin: 8px 0; position: relative; min-width: 0; }
+.inlineMedia audio, .mediaPage audio { width: min(100%, 36rem); vertical-align: middle; }
+.inlineMedia img, .inlineMedia video, .mediaPage img, .mediaPage video { display: block; max-width: 100%; height: auto; border-radius: 9px; }
+.inlineMedia video, .mediaPage video { width: 100%; background: #102017; }
+.mediaStatus { margin: 0; padding: 16px 12px; color: var(--muted); text-align: center; overflow-wrap: anywhere; }
+.assetLabel { display: inline-flex; gap: 8px; align-items: center; max-width: 100%; min-height: 42px; padding: 6px 11px; border: 1px solid var(--line); background: var(--raise); border-radius: 8px; color: var(--accent); white-space: nowrap; }
+.assetLabel svg { flex-shrink: 0; }
+.assetLabel span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.openMedia { min-width: 36px; min-height: 36px; display: inline-grid; place-items: center; color: var(--accent); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; margin: 5px 0; }
+.transcribe { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; margin: 6px; padding: 4px 10px;
+  color: var(--accent); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; vertical-align: middle; }

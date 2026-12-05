@@ -3,7 +3,7 @@
 // 渲染进程与主进程都已由 Vite / esbuild 打包进 dist，运行时只有主进程标记为 external 的依赖需要随应用分发：
 // 原生模块 better-sqlite3，以及自动更新的 electron-updater。
 // pnpm 的隔离式 node_modules 让 electron-builder 找不到它们的间接依赖（如 bindings、prebuild-install），
-// 因此在 .app-stage 中放入 dist 与只声明这些依赖的 package.json，用 npm 安装扁平的生产依赖，
+// 因此在 .app-stage 中放入 dist 与使用工作区已安装版本的 package.json，用 npm 安装扁平的生产依赖，
 // 再由 electron-builder 按目标平台与架构重建原生模块。
 //
 // 用法：node scripts/stage-app.mjs（版本号默认取 package.json，可用环境变量 APP_VERSION 覆盖，如发布标签 v1.2.0）
@@ -35,12 +35,21 @@ if (!/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(version)) {
 
 const dependencies = Object.fromEntries(
   RUNTIME_DEPENDENCIES.map((name) => {
-    const range = pkg.dependencies?.[name];
-    if (!range) {
+    if (!pkg.dependencies?.[name]) {
       console.error(`[stage-app] package.json 的 dependencies 中缺少 ${name}`);
       process.exit(1);
     }
-    return [name, range];
+    const manifest = join(root, 'node_modules', name, 'package.json');
+    if (!existsSync(manifest)) {
+      console.error(`[stage-app] 缺少已安装的 ${name}，请先运行 pnpm install --frozen-lockfile`);
+      process.exit(1);
+    }
+    const installed = JSON.parse(readFileSync(manifest, 'utf8')).version;
+    if (typeof installed !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(installed)) {
+      console.error(`[stage-app] 已安装的 ${name} 没有有效的版本号`);
+      process.exit(1);
+    }
+    return [name, installed];
   })
 );
 

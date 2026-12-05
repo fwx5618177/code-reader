@@ -52,6 +52,8 @@ import {
 import { IncrementalLatexEngine, type LatexUpdateResult } from '../../lib/latex/incremental-engine';
 import { RenderPipeline } from '../../lib/latex/render-pipeline';
 import { ScrollSyncLock, type ScrollSyncEvent } from '../../lib/latex/scroll-sync';
+import type { BibliographyPreview, BibliographyReferences } from '../../lib/latex/bibliography';
+import PaperActions from './PaperActions';
 import styles from './RichEditor.module.scss';
 import latexStyles from './LatexEditor.module.scss';
 
@@ -73,6 +75,8 @@ const DEFAULT_DEBOUNCE_MS = 150;
 // ================================
 
 export interface LatexEditorProps {
+  documentId?: string;
+  documentTitle?: string;
   /** LaTeX 源码内容 */
   initialContent?: string;
   /** 内容变化回调（只由用户编辑触发） */
@@ -109,6 +113,7 @@ type FileSizeType = 'small' | 'large' | 'huge';
 type DiagnosticCounts = Record<'error' | 'warning' | 'info', number>;
 
 const NO_DIAGNOSTICS: DiagnosticCounts = { error: 0, warning: 0, info: 0 };
+const NO_BIBLIOGRAPHY: BibliographyReferences = { sources: [], citations: [] };
 
 function countDiagnostics(analysis: LatexAnalysis): DiagnosticCounts {
   const counts = { ...NO_DIAGNOSTICS };
@@ -564,6 +569,8 @@ StatusIndicators.displayName = 'StatusIndicators';
 // ================================
 
 export const LatexEditor: React.FC<LatexEditorProps> = ({
+  documentId,
+  documentTitle = '论文',
   initialContent = '',
   onChange,
   readOnly = false,
@@ -600,6 +607,7 @@ export const LatexEditor: React.FC<LatexEditorProps> = ({
   const [parseError, setParseError] = useState<string | null>(initial.error);
   const [parseStatus, setParseStatus] = useState<ParseStatus>(initial.status);
   const [diagnosticCounts, setDiagnosticCounts] = useState<DiagnosticCounts>(NO_DIAGNOSTICS);
+  const [references, setReferences] = useState(NO_BIBLIOGRAPHY);
   // 预览缩放（百分比）：在“预览 / 分栏 / 源码”之间切换时保留
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
   const handleZoomStep = useCallback((direction: 1 | -1) => setZoom((prev) => stepZoom(prev, direction)), []);
@@ -643,6 +651,11 @@ export const LatexEditor: React.FC<LatexEditorProps> = ({
     setIsRendering(true);
     pipeline.applyUpdate(engine.getBlocks());
   }, [engine]);
+
+  const getPaperSource = useCallback(() => latexDocument.getText(), [latexDocument]);
+  const applyBibliography = useCallback((bibliography: BibliographyPreview) => {
+    if (engine.setBibliography(bibliography)) refreshPreview();
+  }, [engine, refreshPreview]);
 
   // ================================
   // 滚动同步
@@ -706,6 +719,14 @@ export const LatexEditor: React.FC<LatexEditorProps> = ({
 
   const handleAnalysis = useCallback((analysis: LatexAnalysis) => {
     setDiagnosticCounts(countDiagnostics(analysis));
+    const next = analysis.bibliography ?? NO_BIBLIOGRAPHY;
+    const same = (left: readonly string[], right: readonly string[]) =>
+      left.length === right.length && left.every((value, index) => value === right[index]);
+    setReferences((previous) => {
+      const sources = same(previous.sources, next.sources) ? previous.sources : next.sources;
+      const citations = same(previous.citations, next.citations) ? previous.citations : next.citations;
+      return sources === previous.sources && citations === previous.citations ? previous : { sources, citations };
+    });
   }, []);
 
   const openDiagnostics = useCallback(() => {
@@ -927,6 +948,8 @@ export const LatexEditor: React.FC<LatexEditorProps> = ({
           onOpenDiagnostics={openDiagnostics}
         />
       </div>
+      {documentId && <PaperActions key={documentId} documentId={documentId} title={documentTitle}
+        references={references} getSource={getPaperSource} onBibliography={applyBibliography} />}
 
       <div className={styles.latexEditorMain}>
         {viewMode !== 'render' && (

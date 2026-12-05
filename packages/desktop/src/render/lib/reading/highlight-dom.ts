@@ -10,7 +10,7 @@
 // ================================
 
 import type { HighlightSegment } from './reading-state';
-import { isTextBoundary } from './html-blocks';
+import { isTextBoundary } from '@code-reader/reading-formats/html-blocks';
 
 /** 标记元素上记录高亮 ID 的属性 */
 export const HIGHLIGHT_ID_ATTR = 'data-highlight-id';

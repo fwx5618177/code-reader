@@ -21,6 +21,7 @@ import { localizeClipImages, type LocalizedClip } from './clip-images';
 import { durationMetadata } from './recording-metadata';
 import { ipcErrorMessage } from '../utils/ipc-error';
 import { getEditorManager } from '../core';
+import { syncFolderNoteProperties } from './front-matter-tags';
 
 let readyPromise: Promise<void> | null = null;
 
@@ -44,6 +45,11 @@ export function ensureKnowledgeReady(): Promise<void> {
         // 未转换的笔记仍能在编辑器里打开（保存时写回 Markdown），下次启动重试
         console.error('[Knowledge] 旧版 HTML 笔记转换失败:', error);
       }
+      try {
+        await syncFolderNoteProperties();
+      } catch (error) {
+        console.error('[Knowledge] 文件夹知识库文档属性同步失败:', error);
+      }
     })().catch((error) => {
       readyPromise = null;
       throw error;
@@ -59,9 +65,8 @@ export function ensureKnowledgeReady(): Promise<void> {
  * （缓存是可重建的派生数据，且条目已从数据库删除）
  */
 export async function removeKnowledgeItem(id: string): Promise<void> {
-  // 笔记条目可能正在写作模式中编辑：先销毁托管编辑实例，取消排队中的自动保存
-  getEditorManager().forceDestroy(id);
   await knowledgeRepository.remove(id);
+  getEditorManager().forceDestroy(id);
   try {
     await window.electron.ocr.removeResults(id);
   } catch (error) {
@@ -165,7 +170,7 @@ export async function checkAiAvailability(): Promise<AiUnavailableReason | null>
 /**
  * 按设置提交 Agent 处理
  */
-export async function requestProcessing(item: KnowledgeItem): Promise<ProcessingRequestResult> {
+export async function requestProcessing(item: KnowledgeItem, expectedWorkspaceId?: string): Promise<ProcessingRequestResult> {
   const unavailable = await checkAiAvailability();
   if (unavailable) return unavailable;
   const settings = await settingsService.get();
@@ -173,6 +178,7 @@ export async function requestProcessing(item: KnowledgeItem): Promise<Processing
   const isAudio = item.type === 'audio' && !!item.filePath;
   const hasText = !!(item.content?.trim() || item.transcript?.trim());
   await agentActivity.process(item.id, {
+    ...(expectedWorkspaceId ? { expectedWorkspaceId } : {}),
     transcribe: isAudio && settings.autoTranscribe,
     summarize: settings.autoSummarize && (hasText || isAudio),
     extractTags: settings.autoTag && (hasText || isAudio),

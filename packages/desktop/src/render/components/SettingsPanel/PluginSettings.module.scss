@@ -8,6 +8,11 @@
   flex-direction: column;
   align-items: stretch;
   gap: var(--spacing-2);
+
+  &:focus {
+    outline: 1px solid var(--accent-primary);
+    outline-offset: -1px;
+  }
 }
 
 .header {
@@ -42,6 +47,17 @@
   border-radius: var(--radius-full);
   background-color: var(--bg-tertiary);
   color: var(--text-secondary);
+}
+
+.sourceLink {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+
+  &:focus-visible {
+    outline: 1px solid currentColor;
+    outline-offset: 2px;
+  }
 }
 
 .status {
@@ -227,6 +243,31 @@
     flex: 1;
     min-width: 200px;
   }
+}
+
+.marketSearch {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  margin-bottom: var(--spacing-3);
+  color: var(--text-muted);
+
+  svg { flex: 0 0 auto; }
+  input { width: 100%; min-width: 0; }
+}
+
+.marketNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: var(--spacing-2) var(--spacing-3);
+  margin: var(--spacing-3) 0;
+  border-radius: var(--radius-md);
+  background-color: var(--color-success-bg);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
 }
 
 .keyInput {

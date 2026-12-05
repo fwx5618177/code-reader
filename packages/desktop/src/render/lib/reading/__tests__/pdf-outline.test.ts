@@ -4,7 +4,7 @@
 // ================================
 
 import { describe, expect, it, vi } from 'vitest';
-import { loadPdfOutline } from '../pdf';
+import { loadPdfOutline } from '@code-reader/reading-formats/pdf-navigation';
 
 type OutlineSource = Parameters<typeof loadPdfOutline>[0];
 

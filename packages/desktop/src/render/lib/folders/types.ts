@@ -40,6 +40,7 @@ export interface FolderListItem {
 export interface CreateFolderInput {
   name: string;
   parentId?: string | null;
+  expectedWorkspaceId?: string;
 }
 
 /**

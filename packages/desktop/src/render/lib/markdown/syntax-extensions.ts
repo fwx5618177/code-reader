@@ -8,8 +8,7 @@
 // 脚注、高亮 / 插入 / 上下标、定义列表、::: 容器、缩写与裸网址自动链接由解析器的对应选项识别
 // ================================
 
-import type { BlockExtension, InlineExtension, MarkdownToken } from '@code-reader/markdown-parser';
-import { parseWikiLinkInner } from './wiki-link';
+import { wikiEmbedExtension, wikiLinkExtension, type BlockExtension, type InlineExtension, type MarkdownToken } from '@code-reader/markdown-parser';
 
 const DOLLAR = 0x24; // $
 const BACKSLASH = 0x5c; // \
@@ -87,43 +86,8 @@ const mathBlock: BlockExtension = {
 // 双向链接
 // ================================
 
-/**
- * [[目标]] / [[目标#标题]] / [[目标|别名]]，内部不允许出现换行与方括号
- * data.offset 记录 [[ 在行内内容中的位置（重命名时据此定位源码）
- */
-const wikiLink: InlineExtension = {
-  name: 'wiki_link',
-  trigger: '[',
-  match(src, pos) {
-    if (src[pos + 1] !== '[') return null;
-    const close = src.indexOf(']]', pos + 2);
-    if (close === -1) return null;
-    const inner = src.slice(pos + 2, close);
-    const parts = parseWikiLinkInner(inner);
-    if (!parts) return null;
-    return { length: close + 2 - pos, content: inner, data: { ...parts, offset: pos } };
-  },
-};
-
-const EMBED_LINE = /^!\[\[([^[\]\n]+)\]\]\s*$/;
-
-/**
- * 独占一行的 ![[目标#标题]]：块级嵌入
- * 不打断段落（段落中间的 ![[…]] 仍是普通文本 + 链接）；列表项必须以段落开头，此时也交给段落
- */
-const wikiEmbed: BlockExtension = {
-  name: 'wiki_embed',
-  trigger: '![[',
-  open(line, { firstInListItem }) {
-    if (firstInListItem) return null;
-    const match = EMBED_LINE.exec(line);
-    const parts = match && parseWikiLinkInner(match[1]);
-    return parts ? { content: match[1], closed: true, data: { ...parts } } : null;
-  },
-};
-
-export const markdownInlineExtensions: readonly InlineExtension[] = [mathInline, wikiLink];
-export const markdownBlockExtensions: readonly BlockExtension[] = [mathBlock, wikiEmbed];
+export const markdownInlineExtensions: readonly InlineExtension[] = [mathInline, wikiLinkExtension];
+export const markdownBlockExtensions: readonly BlockExtension[] = [mathBlock, wikiEmbedExtension];
 
 // ================================
 // token 后处理

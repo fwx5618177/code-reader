@@ -26,8 +26,15 @@ const compact = (sql: string) => sql.replace(/\s+/g, ' ');
 
 describe('schema', () => {
   it('版本号与最后一个迁移一致', () => {
-    expect(SCHEMA_VERSION).toBe(8);
+    expect(SCHEMA_VERSION).toBe(11);
     expect(MIGRATIONS[MIGRATIONS.length - 1].version).toBe(SCHEMA_VERSION);
+  });
+
+  it('v10 迁移与全新建库使用相同的原目录同步状态结构', () => {
+    const sql = compact(migrationSql(10));
+    expect(compact(CREATE_TABLES_SQL)).toContain(sql.trim());
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS vault_sync_events');
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS vault_sync_files');
   });
 
   it('全新建库：agent_tasks 支持全部任务类型且允许库级任务（target_item_id 可空），并创建实体表', () => {

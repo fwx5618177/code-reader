@@ -8,5 +8,5 @@ export {
   isSplitView,
   referencedDocIds,
 } from './tabs-state';
-export type { PaneIndex, PaneView, TabGroup, EditorTabsState, EditorTabsAction } from './tabs-state';
-export { loadEditorTabsState, saveEditorTabsState } from './tabs-storage';
+export type { PaneIndex, PaneView, TabGroup, EditorTabsState, EditorTabsAction, EditorTabsLayout } from './tabs-state';
+export { loadEditorTabsState, normalizeEditorTabsState, saveEditorTabsState } from './tabs-storage';

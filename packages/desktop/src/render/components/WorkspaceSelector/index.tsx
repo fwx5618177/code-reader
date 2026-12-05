@@ -5,7 +5,7 @@
 // ================================
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, FolderOpen, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { workspaceService, type WorkspaceInfo } from '../../services/workspaceService';
 import { ipcErrorMessage } from '../../lib/utils/ipc-error';
 import { WorkspaceAvatar, WorkspaceDialog, useWorkspaces, workspaceColorClass } from './workspace-ui';
@@ -20,6 +20,7 @@ const WorkspaceSelector: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [pickingFolder, setPickingFolder] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -66,6 +67,19 @@ const WorkspaceSelector: React.FC = () => {
     }
   };
 
+  const openFolder = async () => {
+    setError(null);
+    setPickingFolder(true);
+    try {
+      const workspace = await workspaceService.openFolder();
+      if (workspace) await switchTo(workspace);
+    } catch (err) {
+      setError(`打开文件夹失败：${ipcErrorMessage(err)}`);
+    } finally {
+      setPickingFolder(false);
+    }
+  };
+
   const openDialog = (state: DialogState) => {
     setIsOpen(false);
     setDialog(state);
@@ -106,6 +120,7 @@ const WorkspaceSelector: React.FC = () => {
                   <WorkspaceAvatar workspace={workspace} />
                   <span className={styles.itemName}>{workspace.name}</span>
                   {workspace.isDefault && <span className={styles.badge}>默认</span>}
+                  {workspace.folderPath && <span className={styles.badge} title={workspace.folderPath}>文件夹</span>}
                   {switchingId === workspace.id && <Loader2 size={14} className={styles.spinner} />}
                   {workspace.isCurrent && <Check size={14} className={styles.check} />}
                 </button>
@@ -136,6 +151,10 @@ const WorkspaceSelector: React.FC = () => {
           {error && <p className={styles.error}>{error}</p>}
 
           <div className={styles.dropdownFooter}>
+            <button className={styles.footerButton} onClick={() => void openFolder()} disabled={pickingFolder || !!switchingId}>
+              <FolderOpen size={14} />
+              <span>打开文件夹知识库</span>
+            </button>
             <button className={styles.footerButton} onClick={() => openDialog({ mode: 'create' })}>
               <Plus size={14} />
               <span>新建知识库</span>

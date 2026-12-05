@@ -4,6 +4,8 @@
 // ================================
 
 import type { KnowledgeItemType } from '../../types/knowledge';
+import type { DailyNoteOptions } from '@code-reader/vault-views/daily-notes';
+import type { ObsidianBookmarkImport } from '@code-reader/vault-views/obsidian-bookmarks';
 
 /** 附件内容来源：来源目录中的文件（相对路径），或内嵌的 base64 数据 */
 export type AttachmentSource = { kind: 'file'; path: string } | { kind: 'base64'; data: string };
@@ -43,6 +45,9 @@ export interface ImportEntry {
 
 export interface ImportPlan {
   entries: ImportEntry[];
+  /** 从所选 Obsidian 库读取的候选日记设置 */
+  dailyNotes?: DailyNoteOptions;
+  obsidianBookmarks?: ObsidianBookmarkImport;
   /** 标签颜色（只用于本应用 JSON 导出的还原） */
   tagColors?: Record<string, string>;
   /** 需要创建的文件夹路径（含空文件夹，只用于本应用 JSON 导出的还原） */

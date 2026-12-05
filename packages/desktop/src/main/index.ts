@@ -1,8 +1,9 @@
 import { app, BrowserWindow, ipcMain, shell, nativeImage, protocol } from 'electron';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { dirname, join, resolve } from 'path';
-import { existsSync } from 'fs';
-import { readFile, stat, writeFile, mkdir, access, rename } from 'fs/promises';
+import { constants, existsSync } from 'fs';
+import { readFile, stat, writeFile, mkdir, access, rename, open, rm } from 'fs/promises';
+import { randomUUID } from 'node:crypto';
 
 // Import services
 import { getWorkspaceManager } from './workspace/workspace-manager';
@@ -20,7 +21,9 @@ import { registerSpellcheckHandlers } from './spellcheck/ipc-handlers';
 import { registerPluginHandlers } from './plugins/ipc-handlers';
 import { OCR_SCHEME_PRIVILEGES, registerOcrHandlers } from './ocr/ipc-handlers';
 import { MEDIA_SCHEME_PRIVILEGES, registerMediaProtocol } from './media/media-protocol';
+import { readPluginReaderText } from './media/reader-text';
 import { registerAIHandlers, cleanupAIHandlers } from './ai/ipc-handlers';
+import { getAIService } from './ai/ai-service';
 import {
   registerAgentHandlers,
   cleanupAgentHandlers,
@@ -30,6 +33,7 @@ import { getAgentExecutor } from './agent/agent-executor';
 import { cleanupBackupHandlers, registerBackupHandlers } from './transfer/backup';
 import { cleanupSyncHandlers, getSyncService, registerSyncHandlers } from './sync/sync-service';
 import { cleanupTransferHandlers, registerTransferHandlers } from './transfer/files';
+import { cleanupPaperHandlers, registerPaperHandlers } from './transfer/paper';
 import { cleanupOrganizeHandlers, getOrganizeScheduler, registerOrganizeHandlers } from './agent/organize-schedule';
 import { initializeTray } from './tray/tray-manager';
 import { installAppMenu } from './app-menu';
@@ -41,6 +45,8 @@ import {
   flushBeforeQuit,
 } from './flush/window-flush';
 import { currentPlatform } from './platform';
+import { createBrowserClipper } from './browser-clipper';
+import { browserClipperChannels } from '../shared/browser-clipper';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -53,6 +59,48 @@ protocol.registerSchemesAsPrivileged([OCR_SCHEME_PRIVILEGES, MEDIA_SCHEME_PRIVIL
 
 let mainWindow: BrowserWindow | null = null;
 const childWindows: Map<string, BrowserWindow> = new Map();
+let browserClipper: ReturnType<typeof createBrowserClipper> | undefined;
+
+function setupBrowserClipper() {
+  const channels = browserClipperChannels;
+  const service = createBrowserClipper({
+    dataPath: join(app.getPath('userData'), 'browser-clipper'),
+    onChange: () => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.webContents.isDestroyed()) window.webContents.send(channels.changed);
+      }
+    },
+    ai: {
+      getConfigSnapshot: () => getAIService().getConfigSnapshot(),
+      chatCompletionStream: (...args) => getAIService().chatCompletionStream(...args),
+    },
+  });
+  browserClipper = service;
+  const expected = process.env.NODE_ENV === 'development' ? 'http://localhost:5173/' : pathToFileURL(join(__dirname, '../index.html')).href;
+  const handle = <Args extends unknown[], Result>(channel: string, action: (...args: Args) => Result) => {
+    ipcMain.handle(channel, (event, ...args: Args) => {
+      const frame = event.senderFrame;
+      if (!frame?.url || frame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
+        throw new Error('仅可从 Code Reader 主界面操作网页剪藏');
+      }
+      const address = new URL(frame.url);
+      address.search = '';
+      address.hash = '';
+      if (address.href !== expected) throw new Error('网页剪藏请求来源无效');
+      return action(...args);
+    });
+  };
+  handle(channels.status, () => service.status());
+  handle(channels.setEnabled, (enabled: boolean) => {
+    if (typeof enabled !== 'boolean') throw new Error('接收开关无效');
+    return service.setEnabled(enabled);
+  });
+  handle(channels.resetPairing, () => service.resetPairing());
+  handle(channels.list, () => service.list());
+  handle(channels.read, (id: string) => service.read(id));
+  handle(channels.remove, (id: string, receipt: string) => service.remove(id, receipt));
+  return service.initialize();
+}
 
 // Get the package root path (works for both dev and production)
 function getPackageRoot(): string {
@@ -341,11 +389,31 @@ function setupIPC() {
   // 读取二进制文件（渲染进程转为 Blob URL 预览图片/音视频附件，不需要放开 file: 协议）
   ipcMain.handle('read-binary-file', async (_event, filePath: string) => {
     try {
+      const vault = getWorkspaceManager().getActiveVault();
+      if (vault?.containsPath(filePath)) {
+        const attachment = vault.resolveAttachment(filePath);
+        if (!attachment) throw new Error('原目录附件已移动或不可用');
+        const file = await open(attachment.filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          if (!(await file.stat()).isFile()) throw new Error('原目录附件没有指向普通文件');
+          return new Uint8Array(await file.readFile());
+        } finally {
+          await file.close();
+        }
+      }
       return new Uint8Array(await readFile(filePath));
     } catch (error) {
       console.error('Error reading binary file:', error);
       throw error;
     }
+  });
+
+  // 自定义阅读视图只通过条目 ID 读取已登记附件。
+  ipcMain.handle('read-plugin-reader-text', (event, itemId: unknown) => {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
+      throw new Error('仅可从 Code Reader 主界面读取附件。');
+    }
+    return readPluginReaderText(itemId);
   });
 
   // 获取文件信息
@@ -374,6 +442,25 @@ function setupIPC() {
       console.error('Error writing file:', error);
       throw error;
     }
+  });
+
+  ipcMain.handle('write-app-settings', async (event, content: unknown) => {
+    const frame = event.senderFrame;
+    if (typeof content !== 'string' || !frame?.url || frame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
+      throw new Error('应用设置写入请求无效');
+    }
+    const address = new URL(frame.url);
+    address.search = '';
+    address.hash = '';
+    const expected = process.env.NODE_ENV === 'development' ? 'http://localhost:5173/' : pathToFileURL(join(__dirname, '../index.html')).href;
+    if (address.href !== expected) throw new Error('应用设置写入请求来源无效');
+    const directory = app.getPath('userData');
+    await mkdir(directory, { recursive: true });
+    const temporary = join(directory, `.settings-${randomUUID()}.tmp`);
+    try {
+      await writeFile(temporary, content, { encoding: 'utf-8', flag: 'wx', mode: 0o600 });
+      await rename(temporary, join(directory, 'settings.json'));
+    } finally { await rm(temporary, { force: true }).catch(() => undefined); }
   });
 
   // 写入二进制文件
@@ -488,6 +575,7 @@ function setupIPC() {
   // 备份与恢复、批量导入导出的文件访问
   registerBackupHandlers();
   registerTransferHandlers();
+  registerPaperHandlers();
 
   // 多设备同步（共享文件夹）
   registerSyncHandlers();
@@ -525,6 +613,8 @@ async function cleanup() {
   console.log('[Main] Cleaning up...');
 
   try {
+    await browserClipper?.shutdown();
+    await getSyncService().halt();
     // Stop agent executor
     await cleanupAgentHandlers();
 
@@ -537,7 +627,8 @@ async function cleanup() {
     cleanupDatabaseHandlers();
     cleanupWorkspaceHandlers();
     cleanupBackupHandlers();
-    cleanupTransferHandlers();
+    cleanupPaperHandlers();
+    await cleanupTransferHandlers();
     cleanupSyncHandlers();
     cleanupFlushHandlers();
     stopAutoUpdate();
@@ -555,7 +646,9 @@ app.whenReady().then(async () => {
     checkForUpdates: updates ? () => void updates.checkNow() : undefined,
   });
   setupIPC();
-  await initializeServices();
+  await Promise.all([initializeServices(), setupBrowserClipper().catch((error: unknown) => {
+    console.error('[BrowserClipper] 初始化失败:', error);
+  })]);
   createWindow();
   updates?.start();
 

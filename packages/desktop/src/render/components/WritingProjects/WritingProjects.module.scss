@@ -1,0 +1,30 @@
+.dialog {
+  width: min(720px, calc(100vw - 30px));
+  max-height: min(720px, calc(100vh - 30px));
+  padding: 16px;
+  overflow: auto;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: 12px;
+}
+.dialog::backdrop { background: #0007; }
+.dialog header, .dialog form, .dialog li { display: flex; align-items: center; gap: 7px; }
+.dialog header { justify-content: space-between; }
+.dialog h2 { margin: 0; }
+.dialog form { flex-wrap: wrap; margin-block: 10px; }
+.dialog li + li { margin-block-start: 4px; }
+.dialog label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.dialog :is(input, select, button) {
+  border: 1px solid var(--border-primary);
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: inherit;
+  min-height: 30px;
+}
+.dialog :is(input, select) { max-width: min(21rem, 66vw); }
+.dialog button:enabled { cursor: pointer; }
+.dialog button:disabled { opacity: .6; }
+.dialog [role='alert'] { color: var(--color-error, #b74535); }
+.chapter { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: start; }

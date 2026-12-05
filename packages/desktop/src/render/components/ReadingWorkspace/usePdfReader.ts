@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { RenderedHeading } from '../../lib/markdown';
-import { loadPdfOutline, type PdfOutlineEntry } from '../../lib/reading/pdf';
+import { loadPdfOutline, type PdfOutlineEntry } from '@code-reader/reading-formats/pdf-navigation';
 import { usePdfDocument, type PdfDocumentState } from './hooks';
 import type { PdfReaderHandle } from './PdfReader';
 

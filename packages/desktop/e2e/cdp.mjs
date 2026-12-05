@@ -3,14 +3,16 @@
 // 不依赖第三方测试框架：Node 自带 WebSocket（Node 22+），用 Runtime.evaluate 读写页面、Input.* 模拟键盘与输入法提交
 // ================================
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const DESKTOP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 9333;
+const CDP_TIMEOUT_MS = 20_000;
 
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -39,13 +41,22 @@ class Session {
 
   constructor(socket) {
     this.#socket = socket;
+    socket.addEventListener('close', () => {
+      for (const pending of this.#pending.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error('CDP 连接已关闭'));
+      }
+      this.#pending.clear();
+    });
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(event.data);
       if (message.id !== undefined) {
         const pending = this.#pending.get(message.id);
+        if (!pending) return;
         this.#pending.delete(message.id);
-        if (message.error) pending?.reject(new Error(`${message.error.message}`));
-        else pending?.resolve(message.result);
+        clearTimeout(pending.timer);
+        if (message.error) pending.reject(new Error(`${message.error.message}`));
+        else pending.resolve(message.result);
       } else {
         for (const listener of this.#listeners.get(message.method) ?? []) listener(message.params);
       }
@@ -55,16 +66,36 @@ class Session {
   static async connect(url) {
     const socket = new WebSocket(url);
     await new Promise((done, fail) => {
-      socket.addEventListener('open', done, { once: true });
-      socket.addEventListener('error', () => fail(new Error(`无法连接 ${url}`)), { once: true });
+      const timeout = setTimeout(() => {
+        socket.close();
+        fail(new Error(`CDP 连接超时：${url}`));
+      }, CDP_TIMEOUT_MS);
+      socket.addEventListener('open', () => { clearTimeout(timeout); done(); }, { once: true });
+      socket.addEventListener('error', () => {
+        clearTimeout(timeout);
+        fail(new Error(`无法连接 ${url}`));
+      }, { once: true });
     });
     return new Session(socket);
   }
 
   send(method, params = {}) {
     const id = this.#nextId++;
-    this.#socket.send(JSON.stringify({ id, method, params }));
-    return new Promise((resolve, reject) => this.#pending.set(id, { resolve, reject }));
+    return new Promise((resolve, reject) => {
+      if (this.#socket.readyState !== WebSocket.OPEN) { reject(new Error('CDP 连接不可用')); return; }
+      const timer = setTimeout(() => {
+        this.#pending.delete(id);
+        reject(new Error(`CDP 调用超时：${method}`));
+      }, CDP_TIMEOUT_MS);
+      this.#pending.set(id, { resolve, reject, timer });
+      try {
+        this.#socket.send(JSON.stringify({ id, method, params }));
+      } catch (error) {
+        this.#pending.delete(id);
+        clearTimeout(timer);
+        reject(error);
+      }
+    });
   }
 
   on(method, listener) {
@@ -133,10 +164,11 @@ export class App {
   /** 页面抛出的未捕获异常与 console.error */
   errors = [];
 
-  constructor(child, userData, session) {
+  constructor(child, userData, session, launchOptions) {
     this.child = child;
     this.userData = userData;
     this.session = session;
+    this.launchOptions = launchOptions;
     session.on('Runtime.exceptionThrown', ({ exceptionDetails }) =>
       this.errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text)
     );
@@ -226,10 +258,10 @@ export class App {
   }
 
   /** 真实的鼠标点击（元素中心）：需要 mousedown 的组件（如公式节点）用它 */
-  async mouseClick(selector) {
+  async mouseClick(selector, { modifiers = 0 } = {}) {
     const box = await this.center(selector);
     for (const type of ['mousePressed', 'mouseReleased']) {
-      await this.session.send('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 });
+      await this.session.send('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1, modifiers });
     }
   }
 
@@ -261,19 +293,48 @@ export class App {
 
   async close() {
     this.session.close();
-    try {
-      process.kill(-this.child.pid, 'SIGTERM');
-    } catch {
-      // 进程已退出
-    }
-    await sleep(800);
-    rmSync(this.userData, { recursive: true, force: true });
+    await stopTestApp(this.child);
+    removeTestProfile(this.userData);
+  }
+
+  /** 复用独立的测试资料目录，验证完整退出并重新启动后的状态。 */
+  async restart() {
+    try { await this.session.send('Browser.close'); } catch { /* 浏览器可能先断开 CDP 连接 */ }
+    await waitFor(() => this.child.exitCode !== null || this.child.signalCode !== null, {
+      timeout: 8000, message: 'Electron 未完成退出',
+    });
+    this.session.close();
+    return startTestApp(this.userData, this.launchOptions);
   }
 }
 
-/** 启动应用（使用已构建的 dist），连上主窗口并初始化数据库 */
-export async function launch() {
+async function stopTestApp(child) {
+  if (child.pid) {
+    if (process.platform === 'win32') {
+      try { execFileSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' }); } catch { /* 已退出 */ }
+    } else {
+      try { process.kill(-child.pid, 'SIGTERM'); } catch { /* 已退出 */ }
+      await sleep(800);
+      if (child.exitCode === null && child.signalCode === null) {
+        try { process.kill(-child.pid, 'SIGKILL'); } catch { /* 已退出 */ }
+      }
+    }
+  }
+}
+
+function removeTestProfile(userData) {
+  rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
+/** 以独立数据目录启动开发构建或打包应用，连接主窗口并初始化数据库。 */
+export async function launch({ prepareUserData, ...options } = {}) {
   const userData = mkdtempSync(join(tmpdir(), 'code-reader-e2e-'));
+  try { prepareUserData?.(userData); } catch (error) { removeTestProfile(userData); throw error; }
+  return startTestApp(userData, options);
+}
+
+async function startTestApp(userData, options) {
+  const { executable, appEntry = '.', debugPort = executable ? 0 : PORT, extraArgs = [] } = options;
   // 窗口被遮挡或在后台时 Chromium 会停止出帧、节流定时器，ResizeObserver 不触发，
   // 虚拟列表会停在旧尺寸只渲染几行。测试时窗口不一定在最前（本机、CI），关闭这些节流
   const switches = [
@@ -281,29 +342,45 @@ export async function launch() {
     '--disable-renderer-backgrounding',
     '--disable-background-timer-throttling',
   ];
-  const child = spawn('npx', ['electron', '.', `--user-data-dir=${userData}`, `--remote-debugging-port=${PORT}`, ...switches], {
-    cwd: DESKTOP_ROOT,
-    detached: true,
+  const testArgs = [`--user-data-dir=${userData}`, `--remote-debugging-port=${debugPort}`, ...switches, ...extraArgs];
+  const child = spawn(executable ?? 'npx', executable ? testArgs : ['electron', appEntry, ...testArgs], {
+    cwd: executable ? dirname(executable) : DESKTOP_ROOT,
+    detached: process.platform !== 'win32',
+    shell: !executable && process.platform === 'win32',
     stdio: 'ignore',
   });
 
-  const target = await waitFor(
-    async () => {
-      const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
-      return targets.find((entry) => entry.type === 'page' && entry.url.includes('index.html'));
-    },
-    { timeout: 30000, interval: 300, message: '应用窗口没有出现' }
-  );
-  const session = await Session.connect(target.webSocketDebuggerUrl);
-  await session.send('Runtime.enable');
-  await session.send('Page.enable');
-  const app = new App(child, userData, session);
-  await waitFor(() => app.eval('Boolean(window.electron?.ipcRenderer)'), {
-    timeout: 20000,
-    message: '预加载脚本没有就绪',
-  });
-  await app.invoke('db:initialize');
-  return app;
+  let session;
+  try {
+    const spawnFailure = new Promise((_, reject) => child.once('error', reject));
+    const target = await Promise.race([spawnFailure, waitFor(
+      async () => {
+        // 打包测试从自己的资料目录读取 Chromium 分配的端口，避免连到别的应用。
+        const port = debugPort || Number((await readFile(join(userData, 'DevToolsActivePort'), 'utf8')).split(/\r?\n/, 1)[0]);
+        if (!Number.isInteger(port) || port < 1) return undefined;
+        const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, {
+          signal: AbortSignal.timeout(2000),
+        })).json();
+        return targets.find((entry) => entry.type === 'page' && entry.url.includes('index.html'));
+      },
+      { timeout: 30000, interval: 300, message: '应用窗口没有出现' }
+    )]);
+    session = await Session.connect(target.webSocketDebuggerUrl);
+    await session.send('Runtime.enable');
+    await session.send('Page.enable');
+    const app = new App(child, userData, session, options);
+    await waitFor(() => app.eval('Boolean(window.electron?.ipcRenderer)'), {
+      timeout: 20000,
+      message: '预加载脚本没有就绪',
+    });
+    await app.invoke('db:initialize');
+    return app;
+  } catch (error) {
+    session?.close();
+    await stopTestApp(child);
+    removeTestProfile(userData);
+    throw error;
+  }
 }
 
 /** 写入种子数据后重新加载页面，关闭首次使用引导 */

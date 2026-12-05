@@ -18,48 +18,48 @@ export interface FlushCoordinatorOptions {
 }
 
 export interface FlushCoordinator {
-  /** 向全部目标发送请求，全部 ack 或超时后 resolve；永不 reject */
-  requestFlush: (targets: readonly FlushTarget[]) => Promise<void>;
+  /** 向全部目标发送请求；严格模式在所有窗口完成后报告未落盘的更改。 */
+  requestFlush: (targets: readonly FlushTarget[], options?: { strict?: boolean }) => Promise<void>;
   /** 收到 ack；未知或已超时的请求 ID 忽略 */
-  acknowledge: (requestId: string) => void;
+  acknowledge: (requestId: string, error?: string) => void;
 }
 
 export function createFlushCoordinator({
   timeoutMs,
   warn = console.warn,
 }: FlushCoordinatorOptions): FlushCoordinator {
-  const pending = new Map<string, () => void>();
+  const pending = new Map<string, (error?: string) => void>();
   let seq = 0;
 
-  const flushTarget = (target: FlushTarget): Promise<void> =>
-    new Promise<void>((resolve) => {
+  const flushTarget = (target: FlushTarget): Promise<string | undefined> =>
+    new Promise<string | undefined>((resolve) => {
       const requestId = `flush-${++seq}`;
-      const settle = () => {
+      const settle = (error?: string) => {
         clearTimeout(timer);
         pending.delete(requestId);
-        resolve();
+        if (error) warn(`[Flush] ${target.label}：${error}`);
+        resolve(error ? `${target.label}：${error}` : undefined);
       };
       const timer = setTimeout(() => {
-        warn(`[Flush] ${target.label} 未在 ${timeoutMs}ms 内完成落盘，继续后续流程`);
-        settle();
+        settle(`未在 ${timeoutMs}ms 内完成落盘`);
       }, timeoutMs);
       pending.set(requestId, settle);
 
       try {
         target.send(requestId);
       } catch (error) {
-        warn(`[Flush] 向 ${target.label} 发送落盘请求失败: ${String(error)}`);
-        settle();
+        settle(`发送落盘请求失败：${String(error)}`);
       }
     });
 
   return {
-    async requestFlush(targets) {
-      await Promise.all(targets.map(flushTarget));
+    async requestFlush(targets, options) {
+      const errors = (await Promise.all(targets.map(flushTarget))).filter(Boolean);
+      if (options?.strict && errors.length > 0) throw new Error(errors.join('\n'));
     },
 
-    acknowledge(requestId) {
-      pending.get(requestId)?.();
+    acknowledge(requestId, error) {
+      pending.get(requestId)?.(error);
     },
   };
 }

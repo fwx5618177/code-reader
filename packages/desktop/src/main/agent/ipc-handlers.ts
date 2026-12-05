@@ -10,6 +10,7 @@ import {
   type ProcessItemOptions,
 } from './agent-executor';
 import type { TaskType } from './task-types';
+import { getWorkspaceManager } from '../workspace/workspace-manager';
 
 /**
  * Register all agent-related IPC handlers
@@ -139,6 +140,9 @@ export function registerAgentHandlers(mainWindow: BrowserWindow | null): void {
     'agent:processItem',
     async (_event, targetItemId: string, options?: ProcessItemOptions): Promise<string[]> => {
       try {
+        if (options?.expectedWorkspaceId && options.expectedWorkspaceId !== getWorkspaceManager().getCurrent().id) {
+          throw new Error('当前知识库已切换，请切回原知识库后重试');
+        }
         return executor.processItem(targetItemId, options);
       } catch (error) {
         console.error('[Agent:IPC] Process item error:', error);

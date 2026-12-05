@@ -97,6 +97,7 @@ const manifest: PluginManifest = {
   id: 'my-plugin',
   name: '我的插件',
   version: '1.0.0',
+  permissions: ['ui:file-reader'],
   contributes: {
     // 命令贡献
     commands: [
@@ -120,12 +121,14 @@ const manifest: PluginManifest = {
         id: 'custom-doc',
         name: '自定义文档',
         extensions: ['.cdoc'],
-        supportsMath: true,
+        reader: 'markdown',
       },
     ],
   },
 };
 ```
+
+桌面端的 `fileTypes` 为已导入当前知识库附件目录的 UTF-8 文件提供阅读入口。插件启用后，从知识库打开匹配的文件即可进入阅读模式。宿主支持 `text`、`markdown` 和 `json`，缺省为 `text`。`json` 校验后按原文显示。`markdown` 使用应用内 Markdown 解析与阅读视图。宿主保留内置格式，同一自定义扩展名按插件 ID 顺序使用首个已授权的贡献。
 
 ## API 参考
 

@@ -1,17 +1,18 @@
 // ================================
 // 本地音视频附件的流式播放协议（主进程）
 //   kb-media://file/<encodeURIComponent(绝对路径)>
-// - 只提供当前知识库附件目录（<知识库根>/attachments）内的文件；解析符号链接后再检查，防止借链接读出目录外的文件
+// - 只提供当前知识库的托管附件和已登记的原目录媒体
 // - 支持 Range 请求（206 + Content-Range），<video> / <audio> 拖动进度条时只读取需要的片段，
 //   不再把整个文件读进内存转成 Blob URL
 // ================================
 
 import { protocol } from 'electron';
-import { createReadStream } from 'fs';
-import { realpath, stat } from 'fs/promises';
-import { extname } from 'path';
+import { constants } from 'fs';
+import { open, realpath } from 'fs/promises';
 import { Readable } from 'stream';
+import { attachmentMimeType } from '@code-reader/reading-formats/attachments';
 import { getWorkspaceManager } from '../workspace/workspace-manager';
+import type { VaultAttachment } from '../workspace/vault-files';
 import { isInside } from '../transfer/files';
 
 export const MEDIA_SCHEME = 'kb-media';
@@ -20,23 +21,6 @@ export const MEDIA_SCHEME = 'kb-media';
 export const MEDIA_SCHEME_PRIVILEGES: Electron.CustomScheme = {
   scheme: MEDIA_SCHEME,
   privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true },
-};
-
-const MIME_TYPES: Readonly<Record<string, string>> = {
-  '.mp4': 'video/mp4',
-  '.m4v': 'video/mp4',
-  '.mov': 'video/quicktime',
-  '.webm': 'video/webm',
-  '.mkv': 'video/x-matroska',
-  '.ogv': 'video/ogg',
-  '.mp3': 'audio/mpeg',
-  '.m4a': 'audio/mp4',
-  '.aac': 'audio/aac',
-  '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg',
-  '.oga': 'audio/ogg',
-  '.opus': 'audio/ogg',
-  '.flac': 'audio/flac',
 };
 
 /** 字节范围（闭区间） */
@@ -90,35 +74,53 @@ async function resolveInsideAttachments(path: string, attachmentsPath: string): 
 /**
  * 处理一次媒体请求；attachmentsPath 为当前知识库的附件目录
  */
-export async function handleMediaRequest(request: Request, attachmentsPath: string): Promise<Response> {
+export async function handleMediaRequest(
+  request: Request,
+  attachmentsPath: string,
+  resolveVaultAttachment?: (path: string) => VaultAttachment | null | undefined
+): Promise<Response> {
   const requested = mediaPathOf(request.url);
-  const path = requested ? await resolveInsideAttachments(requested, attachmentsPath) : null;
+  if (!requested) return new Response('Forbidden', { status: 403 });
+  const original = resolveVaultAttachment?.(requested);
+  const path = original?.type === 'audio' || original?.type === 'video'
+    ? original.filePath
+    : await resolveInsideAttachments(requested, attachmentsPath);
   if (!path) return new Response('Forbidden', { status: 403 });
 
-  const info = await stat(path);
-  if (!info.isFile()) return new Response('Not Found', { status: 404 });
-  const size = info.size;
-  const headers: Record<string, string> = {
-    'Accept-Ranges': 'bytes',
-    'Content-Type': MIME_TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream',
-  };
+  const flags = constants.O_RDONLY | constants.O_NOFOLLOW;
+  const file = await open(path, flags | constants.O_NONBLOCK);
+  let streaming = false;
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) return new Response('Not Found', { status: 404 });
+    const size = info.size;
+    const headers: Record<string, string> = {
+      'Accept-Ranges': 'bytes',
+      'Content-Type': attachmentMimeType(path) ?? 'application/octet-stream',
+      'Cache-Control': 'no-store',
+    };
 
-  const range = parseRange(request.headers.get('Range'), size);
-  if (range === 'unsatisfiable') {
-    return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+    const range = parseRange(request.headers.get('Range'), size);
+    if (range === 'unsatisfiable') {
+      return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+    }
+    if (size === 0) return new Response(null, { status: 200, headers: { ...headers, 'Content-Length': '0' } });
+
+    const { start, end } = range ?? { start: 0, end: size - 1 };
+    const stream = file.createReadStream({ start, end });
+    streaming = true;
+    const body = Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>;
+    return new Response(body, {
+      status: range ? 206 : 200,
+      headers: {
+        ...headers,
+        'Content-Length': String(end - start + 1),
+        ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+      },
+    });
+  } finally {
+    if (!streaming) await file.close();
   }
-  if (size === 0) return new Response(null, { status: 200, headers: { ...headers, 'Content-Length': '0' } });
-
-  const { start, end } = range ?? { start: 0, end: size - 1 };
-  const body = Readable.toWeb(createReadStream(path, { start, end })) as unknown as ReadableStream<Uint8Array>;
-  return new Response(body, {
-    status: range ? 206 : 200,
-    headers: {
-      ...headers,
-      'Content-Length': String(end - start + 1),
-      ...(range ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
-    },
-  });
 }
 
 /**
@@ -127,7 +129,10 @@ export async function handleMediaRequest(request: Request, attachmentsPath: stri
 export function registerMediaProtocol(): void {
   protocol.handle(MEDIA_SCHEME, async (request) => {
     try {
-      return await handleMediaRequest(request, getWorkspaceManager().getCurrent().attachmentsPath);
+      const manager = getWorkspaceManager();
+      return await handleMediaRequest(request, manager.getCurrent().attachmentsPath, (path) =>
+        manager.getActiveVault()?.resolveAttachment(path)
+      );
     } catch (error) {
       console.error('[Media] 读取附件失败:', request.url, error);
       return new Response('Not Found', { status: 404 });

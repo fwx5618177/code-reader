@@ -5,6 +5,8 @@
 
 import { databaseService, generateId, now, parseJSON } from '../../services/database';
 import type { SqlStatement } from '../../types/electron';
+import { hashContent } from '../core/delta/content-hasher';
+import { FILE_SOURCE_CONFLICT } from '../../../shared/document-write';
 import {
   ancestorTagPaths,
   isTagPathWithin,
@@ -26,6 +28,8 @@ interface KnowledgeItemRow {
   status: KnowledgeItemStatus;
   content: string | null;
   file_path: string | null;
+  relative_file_path: string | null;
+  vault_revision: string | null;
   file_size: number | null;
   mime_type: string | null;
   source_url: string | null;
@@ -62,6 +66,8 @@ const ITEM_COLUMNS = `
   k.source_url, k.summary, k.key_points, k.transcript, k.folder_id, k.project_id,
   k.is_favorite, k.is_pinned, k.is_indexed, k.view_count, k.last_viewed_at, k.metadata,
   k.created_at, k.updated_at,
+  (SELECT relative_path FROM vault_documents WHERE item_id = k.id) AS relative_file_path,
+  (SELECT revision FROM vault_documents WHERE item_id = k.id) AS vault_revision,
   (SELECT GROUP_CONCAT(tag_id) FROM item_tags WHERE item_id = k.id) AS tag_ids`;
 
 function rowToItem(row: KnowledgeItemRow): KnowledgeItem {
@@ -72,6 +78,9 @@ function rowToItem(row: KnowledgeItemRow): KnowledgeItem {
     status: row.status,
     content: row.content ?? undefined,
     filePath: row.file_path ?? undefined,
+    relativeFilePath: row.relative_file_path ?? undefined,
+    sourceRevision: row.file_path == null ? row.vault_revision ?? undefined : undefined,
+    fileRevision: row.file_path != null ? row.vault_revision ?? undefined : undefined,
     fileSize: row.file_size ?? undefined,
     mimeType: row.mime_type ?? undefined,
     sourceUrl: row.source_url ?? undefined,
@@ -109,6 +118,8 @@ function rowToTag(row: TagRow): Tag {
 /** 新建条目输入 */
 export interface CreateKnowledgeItemInput {
   id?: string;
+  expectedWorkspaceId?: string;
+  exactTitle?: boolean;
   title: string;
   type: KnowledgeItemType;
   content?: string;
@@ -189,11 +200,15 @@ class KnowledgeRepository {
   async create(input: CreateKnowledgeItemInput): Promise<KnowledgeItem> {
     const id = input.id ?? generateId();
     const createdAt = input.createdAt ?? now();
-    await databaseService.run(
+    const values = `?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0`;
+    const insert = input.exactTitle ? `SELECT ${values} WHERE NOT EXISTS (
+      SELECT 1 FROM knowledge_items WHERE is_deleted = 0 AND title = ? COLLATE NOCASE AND folder_id IS ?
+    )` : `VALUES (${values})`;
+    const result = await databaseService.run(
       `INSERT INTO knowledge_items
        (id, title, type, status, content, file_path, file_size, mime_type, source_url,
         folder_id, metadata, summary, key_points, transcript, created_at, updated_at, is_favorite, is_pinned, is_deleted)
-       VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+       ${insert}`,
       [
         id,
         input.title,
@@ -212,14 +227,25 @@ class KnowledgeRepository {
         input.updatedAt ?? createdAt,
         input.isFavorite ? 1 : 0,
         input.isPinned ? 1 : 0,
-      ]
+        ...(input.exactTitle ? [input.title, input.folderId ?? null] : []),
+      ],
+      input.type === 'note' || input.expectedWorkspaceId ? {
+        itemId: id,
+        ...(input.expectedWorkspaceId ? { expectedWorkspaceId: input.expectedWorkspaceId } : {}),
+        ...(input.expectedWorkspaceId && input.folderId ? { expectedFolderId: input.folderId } : {}),
+        ...(input.exactTitle ? { exactTitle: true } : {}),
+      } : undefined
     );
+    if (input.exactTitle && result.changes !== 1) throw new Error('文件名已占用，请重新选择。');
     const item = await this.getById(id);
     if (!item) throw new Error(`创建条目失败：${id}`);
     return item;
   }
 
-  async update(id: string, input: UpdateKnowledgeItemInput): Promise<void> {
+  async update(
+    id: string, input: UpdateKnowledgeItemInput, expectedContent?: string,
+    guard?: { expectedWorkspaceId: string; expectedNoteTitle: string; expectedFilePath?: string; fromFolderId?: string | null; targetFolderId?: string },
+  ): Promise<void> {
     const sets: string[] = [];
     const params: unknown[] = [];
     for (const key of Object.keys(input) as (keyof UpdateKnowledgeItemInput)[]) {
@@ -238,11 +264,23 @@ class KnowledgeRepository {
       params.push(now());
     }
     params.push(id);
+    if (guard) params.push(guard.expectedNoteTitle);
+    if (guard?.expectedFilePath !== undefined) params.push(guard.expectedFilePath);
+    if (guard?.fromFolderId !== undefined) params.push(guard.fromFolderId);
     // 已删除的条目不再接受写入（删除前发起的异步写回不会改动它）
-    await databaseService.run(
-      `UPDATE knowledge_items SET ${sets.join(', ')} WHERE id = ? AND is_deleted = 0`,
-      params
+    const result = await databaseService.run(
+      `UPDATE knowledge_items SET ${sets.join(', ')} WHERE id = ? AND is_deleted = 0
+       ${guard ? guard.expectedFilePath === undefined ? "AND type = 'note' AND file_path IS NULL AND title = ?"
+         : "AND type <> 'note' AND title = ? AND file_path = ?" : ''}
+       ${guard?.fromFolderId !== undefined ? 'AND folder_id IS ?' : ''}`,
+      params,
+      guard || input.title !== undefined || input.content !== undefined || input.folderId !== undefined
+        ? { itemId: id, ...(expectedContent === undefined ? {} : { baseHash: hashContent(expectedContent) }),
+          ...(guard ? { expectedWorkspaceId: guard.expectedWorkspaceId } : {}),
+          ...(guard?.targetFolderId ? { expectedFolderId: guard.targetFolderId } : {}) }
+        : undefined
     );
+    if (guard && result.changes !== 1) throw new Error(FILE_SOURCE_CONFLICT);
   }
 
   /**
@@ -263,7 +301,8 @@ class KnowledgeRepository {
     const timestamp = now();
     await databaseService.run(
       `UPDATE knowledge_items SET is_deleted = 1, deleted_at = ?, updated_at = ? WHERE id = ?`,
-      [timestamp, timestamp, id]
+      [timestamp, timestamp, id],
+      { itemId: id }
     );
   }
 
@@ -304,7 +343,7 @@ class KnowledgeRepository {
    * 标签名按层级路径规范化；层级标签缺少的父标签一并创建（使用次数 0），使父标签可筛选、可着色
    * 新建标签、增删关联与使用次数在同一个事务中写入
    */
-  async setItemTags(itemId: string, names: string[]): Promise<void> {
+  async setItemTags(itemId: string, names: string[], expectedWorkspaceId?: string): Promise<void> {
     const uniqueNames = [...new Set(names.map(normalizeTagPath).filter(Boolean))];
     const existing =
       uniqueNames.length > 0
@@ -359,7 +398,8 @@ class KnowledgeRepository {
         }
       );
     }
-    await databaseService.transaction(statements);
+    if (expectedWorkspaceId) await databaseService.transaction(statements, { itemId, expectedWorkspaceId });
+    else await databaseService.transaction(statements);
   }
 
   /** 确保这些标签存在的语句（已存在的由唯一约束忽略），用于补齐层级标签的父标签 */

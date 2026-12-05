@@ -1,0 +1,25 @@
+.panel {
+  width: 100%;
+  max-height: calc(var(--visible-height, 100dvh) - 34px);
+  overflow: auto;
+}
+
+.service { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
+.service span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.service button { flex-shrink: 0; }
+.form, .sources { display: grid; gap: 9px; min-width: 0; }
+.form textarea { width: 100%; min-height: 64px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px;
+  background: var(--page); color: var(--text); font: inherit; font-size: 1rem; resize: vertical; }
+.form .check, .sources .check { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: .9rem; }
+.form .check input, .sources .check input { min-height: auto; margin: 4px; }
+.hint { margin: 0; color: var(--muted); line-height: 1.55; font-size: .84rem; overflow-wrap: anywhere; }
+.actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sources h3 { margin: 0; font-size: 1rem; }
+.sources details { padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--page); }
+.sources summary { color: var(--accent); font-size: .92rem; cursor: pointer; overflow-wrap: anywhere; }
+.sources pre { max-height: 11rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 7px;
+  margin: 3px 0 0; font: inherit; line-height: 1.62; }
+.references { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.references button { display: flex; width: 100%; justify-content: space-between; text-align: start; }
+.references span { overflow-wrap: anywhere; }
+.references svg { flex: 0 0 auto; }

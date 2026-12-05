@@ -98,4 +98,21 @@ describe('createFlushCoordinator', () => {
     await flushing;
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('严格落盘时，保留写入失败并等待其他窗口完成', async () => {
+    const coordinator = createFlushCoordinator({ timeoutMs: TIMEOUT, warn: vi.fn() });
+    const a = target('写作');
+    const b = target('阅读');
+    let settled = false;
+    const outcome = coordinator.requestFlush([a, b], { strict: true }).catch((error) => {
+      settled = true;
+      return error;
+    });
+    coordinator.acknowledge(a.requests[0], '源目录不可写');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+    coordinator.acknowledge(b.requests[0]);
+    expect(await outcome).toBeInstanceOf(Error);
+    expect((await outcome as Error).message).toContain('源目录不可写');
+  });
 });

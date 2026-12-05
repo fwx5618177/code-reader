@@ -38,6 +38,7 @@ import {
   setDragPreview,
 } from '../../../lib/file-system';
 import { ContextMenuPortal } from '../../../lib/utils';
+import { DOCUMENT_EXTENSIONS } from '@code-reader/reading-formats/document-extensions';
 import styles from '../WritingSidebar.module.scss';
 
 // ================================
@@ -45,14 +46,14 @@ import styles from '../WritingSidebar.module.scss';
 // ================================
 
 /** 支持的文档扩展名列表 */
-const DOCUMENT_EXTENSIONS = ['.md', '.tex', '.txt', '.markdown'];
+const EDITABLE_EXTENSIONS = Object.values(DOCUMENT_EXTENSIONS).flat();
 
 /**
  * 获取文件名中的扩展名（如果是支持的类型）
  */
 function getDocumentExtension(filename: string): string | null {
-  for (const ext of DOCUMENT_EXTENSIONS) {
-    if (filename.endsWith(ext)) {
+  for (const ext of EDITABLE_EXTENSIONS) {
+    if (filename.toLowerCase().endsWith(ext)) {
       return ext;
     }
   }
@@ -81,6 +82,7 @@ export interface TreeNodeItemProps {
   isNodeSelected?: boolean;
   isFavorite?: boolean;
   isPinned?: boolean;
+  documentId?: string;
   style?: React.CSSProperties;
   /** Current drag state for the entire tree */
   dragState?: DragState;
@@ -182,6 +184,7 @@ const TreeNodeItem: React.FC<TreeNodeItemProps> = memo(
     isNodeSelected,
     isFavorite,
     isPinned,
+    documentId,
     style,
     dragState,
     onToggleExpand,
@@ -573,6 +576,7 @@ const TreeNodeItem: React.FC<TreeNodeItemProps> = memo(
       <>
         <div
           ref={nodeRef}
+          data-page-preview-item={documentId}
           className={classNames}
           style={nodeStyle}
           onClick={handleClick}

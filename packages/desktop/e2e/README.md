@@ -5,6 +5,10 @@
 ```bash
 pnpm e2e                 # 先构建再运行全部场景
 node e2e/run.mjs 标签     # 已构建时只跑名称含“标签”的场景
+node e2e/vault.mjs        # 已构建时运行文件夹知识库场景
+node e2e/browser-clipper.mjs # 验证剪藏接收与原目录保存
+node e2e/vault-sync.mjs   # 已构建时运行双实例的原目录同步场景
+node e2e/vault-relay.mjs  # 已构建时运行双实例的加密网络同步场景
 ```
 
 失败的场景会在 `test-results/e2e/` 留下截图，进程以非零状态退出。
@@ -13,6 +17,15 @@ node e2e/run.mjs 标签     # 已构建时只跑名称含“标签”的场景
 |------|------|
 | `cdp.mjs` | 启动与连接、CDP 会话、页面操作（`eval` / `call` / `press` / `type` / `click` / `mouseClick` / `sql` / `rows`） |
 | `run.mjs` | 种子数据与场景 |
+| `vault.mjs` | 用真实目录验证编辑保存、并发副本、外部移动、版本恢复、原目录媒体、PDF/EPUB 阅读与检索、摘录回写、组合查询与笔记内查询块 |
+| `vault-canvas.mjs` | 验证画布原目录读写、卡片与连线编辑、撤销重做、文件引用、外部修改与新建 |
+| `vault-bases.mjs` | 验证原目录 Base 查询、分组和公式、笔记内嵌、YAML 属性回写、外部改动和新建 |
+| `daily-notes.mjs` | 验证日历与命令面板、日记模板、按年月创建目录及更改规则后复用已有日记 |
+| `obsidian-daily-notes.mjs` | 打开真实 Obsidian 目录，读取原日记配置、撤销预览、复用旧日记并按原模板新建 |
+| `obsidian-daily-import.mjs` | 在临时 Electron 中复制原目录，验证确认设置后能定位已复制的模板、打开因重名改名的日记 |
+| `browser-clipper.mjs` | 验证真实 Electron 的本机接收、授权、收件箱和库内落盘。构建浏览器扩展后加 `--chrome` 可在新建的 Chrome 测试配置中通过真实扩展发送选区 |
+| `vault-sync.mjs` | 用两个独立应用进程验证加密同步、附件补传、离线冲突、删除、同名占用和多原目录身份 |
+| `vault-relay.mjs` | 用两个独立应用进程和本机中继验证网络传输、密文、冲突、删除回收、中继重启和加密身份核对 |
 
 编写场景时注意：
 

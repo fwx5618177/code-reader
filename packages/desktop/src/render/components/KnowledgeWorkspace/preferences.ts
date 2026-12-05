@@ -29,17 +29,20 @@ function pick<T extends string>(value: unknown, allowed: readonly T[], fallback:
 /** 读取偏好；缺失或损坏的字段回退到默认值 */
 export function loadPrefs(): WorkspacePrefs {
   try {
-    const raw = JSON.parse(localStorage.getItem(PREFS_STORAGE_KEY) ?? '{}') as Record<string, unknown>;
-    return {
-      sort: pick(raw.sort, Object.keys(SORT_LABELS) as SortKey[], DEFAULT_PREFS.sort),
-      groupBy: pick(raw.groupBy, Object.keys(GROUP_LABELS) as GroupBy[], DEFAULT_PREFS.groupBy),
-      layout: pick(raw.layout, ['list', 'card'] as const, DEFAULT_PREFS.layout),
-      inspectorOpen:
-        typeof raw.inspectorOpen === 'boolean' ? raw.inspectorOpen : DEFAULT_PREFS.inspectorOpen,
-    };
+    return normalizeWorkspacePrefs(JSON.parse(localStorage.getItem(PREFS_STORAGE_KEY) ?? '{}'));
   } catch {
     return { ...DEFAULT_PREFS };
   }
+}
+
+export function normalizeWorkspacePrefs(value: unknown): WorkspacePrefs {
+  const raw = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  return {
+    sort: pick(raw.sort, Object.keys(SORT_LABELS) as SortKey[], DEFAULT_PREFS.sort),
+    groupBy: pick(raw.groupBy, Object.keys(GROUP_LABELS) as GroupBy[], DEFAULT_PREFS.groupBy),
+    layout: pick(raw.layout, ['list', 'card'] as const, DEFAULT_PREFS.layout),
+    inspectorOpen: typeof raw.inspectorOpen === 'boolean' ? raw.inspectorOpen : DEFAULT_PREFS.inspectorOpen,
+  };
 }
 
 export function savePrefs(prefs: WorkspacePrefs): void {

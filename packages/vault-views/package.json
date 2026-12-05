@@ -1,0 +1,120 @@
+{
+  "name": "@code-reader/vault-views",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "桌面与移动端共用的画布、Base 与知识图谱能力",
+  "exports": {
+    "./canvas-document": {
+      "types": "./dist/canvas-document.d.ts",
+      "import": "./dist/canvas-document.js"
+    },
+    "./canvas-layout": {
+      "types": "./dist/canvas-layout.d.ts",
+      "import": "./dist/canvas-layout.js"
+    },
+    "./force-layout": {
+      "types": "./dist/force-layout.d.ts",
+      "import": "./dist/force-layout.js"
+    },
+    "./graph-neighborhood": {
+      "types": "./dist/graph-neighborhood.d.ts",
+      "import": "./dist/graph-neighborhood.js"
+    },
+    "./graph-bookmark": {
+      "types": "./dist/graph-bookmark.d.ts",
+      "import": "./dist/graph-bookmark.js"
+    },
+    "./base-expression": {
+      "types": "./dist/base-expression.d.ts",
+      "import": "./dist/base-expression.js"
+    },
+    "./base-query": {
+      "types": "./dist/base-query.d.ts",
+      "import": "./dist/base-query.js"
+    },
+    "./base-layouts": {
+      "types": "./dist/base-layouts.d.ts",
+      "import": "./dist/base-layouts.js"
+    },
+    "./base-layouts.module.scss": "./src/base-layouts.module.scss",
+    "./base-properties": {
+      "types": "./dist/base-properties.d.ts",
+      "import": "./dist/base-properties.js"
+    },
+    "./base-paths": {
+      "types": "./dist/base-paths.d.ts",
+      "import": "./dist/base-paths.js"
+    },
+    "./markdown-frontmatter": {
+      "types": "./dist/markdown-frontmatter.d.ts",
+      "import": "./dist/markdown-frontmatter.js"
+    },
+    "./web-clip-note": {
+      "types": "./dist/web-clip-note.d.ts",
+      "import": "./dist/web-clip-note.js"
+    },
+    "./bookmarks": {
+      "types": "./dist/bookmarks.d.ts",
+      "import": "./dist/bookmarks.js"
+    },
+    "./obsidian-bookmarks": {
+      "types": "./dist/obsidian-bookmarks.d.ts",
+      "import": "./dist/obsidian-bookmarks.js"
+    },
+    "./obsidian-appearance": {
+      "types": "./dist/obsidian-appearance.d.ts",
+      "import": "./dist/obsidian-appearance.js"
+    },
+    "./navigation-history": {
+      "types": "./dist/navigation-history.d.ts",
+      "import": "./dist/navigation-history.js"
+    },
+    "./daily-notes": {
+      "types": "./dist/daily-notes.d.ts",
+      "import": "./dist/daily-notes.js"
+    },
+    "./daily-note-template": {
+      "types": "./dist/daily-note-template.d.ts",
+      "import": "./dist/daily-note-template.js"
+    },
+    "./obsidian-daily-notes": {
+      "types": "./dist/obsidian-daily-notes.d.ts",
+      "import": "./dist/obsidian-daily-notes.js"
+    },
+    "./quick-notes": {
+      "types": "./dist/quick-notes.d.ts",
+      "import": "./dist/quick-notes.js"
+    },
+    "./quick-note-switcher": {
+      "types": "./dist/quick-note-switcher.d.ts",
+      "import": "./dist/quick-note-switcher.js"
+    },
+    "./quick-note-switcher.module.scss": "./src/quick-note-switcher.module.scss",
+    "./bookmark-panel": {
+      "types": "./dist/bookmark-panel.d.ts",
+      "import": "./dist/bookmark-panel.js"
+    },
+    "./bookmarks.module.scss": "./src/bookmarks.module.scss"
+  },
+  "scripts": {
+    "build": "rimraf dist && tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@code-reader/fuzzy-match-algorithm": "workspace:*",
+    "@code-reader/reading-formats": "workspace:*",
+    "core-js-pure": "3.51.0",
+    "maplibre-gl": "6.21.0",
+    "moment": "2.30.1",
+    "yaml": "^2"
+  },
+  "peerDependencies": {
+    "react": "^18.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.2.0",
+    "typescript": "^5.9.3"
+  }
+}

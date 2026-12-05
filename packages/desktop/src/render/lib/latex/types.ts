@@ -324,6 +324,7 @@ export interface RenderWorkerRequest {
   options: LatexRenderOptions;
   preamble: PreambleNode | null;
   sectionIndex: TocEntry[];
+  bibliography?: import('./bibliography').BibliographyPreview;
   jobs: RenderJob[];
 }
 

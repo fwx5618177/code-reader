@@ -10,6 +10,7 @@ import type { UseKnowledgeBaseReturn } from '../../lib/knowledge/useKnowledgeBas
 import { isWritingDocument } from '../../lib/documents/constants';
 import { listFolderPaths } from '../../lib/folders/types';
 import { isReadableItem } from '../../lib/knowledge/open-target';
+import { usePluginFileReader } from '../../lib/plugins/file-readers';
 import { displayTitle, type LinkIndex, type RelatedLink } from '../../lib/links/link-index';
 import { sourceHost } from '../../lib/reading';
 import { parseWikiLinkInner } from '../../lib/markdown';
@@ -115,6 +116,7 @@ const InspectorBody: React.FC<InspectorBodyProps> = ({
   onTabChange,
 }) => {
   const [actionError, setActionError] = useState<string | null>(null);
+  const pluginReader = usePluginFileReader(item);
   const TypeIcon = ITEM_TYPE_ICONS[item.type];
   const tagNames = item.tagIds
     .map((id) => tagNameById.get(id))
@@ -151,11 +153,11 @@ const InspectorBody: React.FC<InspectorBodyProps> = ({
     (ref: string) => {
       const target = parseWikiLinkInner(ref)?.target;
       if (!target) return;
-      const resolved = linkIndex.resolve(target);
+      const resolved = linkIndex.resolve(target, item.id);
       if (resolved) onSelectItem(resolved.id);
-      else onCreateNote(target);
+      else if (!item.relativeFilePath || !target.includes('/')) onCreateNote(target);
     },
-    [linkIndex, onSelectItem, onCreateNote]
+    [linkIndex, item.id, item.relativeFilePath, onSelectItem, onCreateNote]
   );
 
   const handleDelete = () => {
@@ -202,7 +204,7 @@ const InspectorBody: React.FC<InspectorBodyProps> = ({
               在写作中打开
             </button>
           )}
-          {isReadableItem(item) && (
+          {(pluginReader || isReadableItem(item)) && (
             <button type="button" className={styles.button} onClick={() => onOpenInReading(item.id)}>
               <BookOpen size={13} />
               在阅读模式中打开

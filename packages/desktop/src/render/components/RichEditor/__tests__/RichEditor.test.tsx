@@ -5,7 +5,8 @@
 
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
+import { getEditorBridge } from '../../../lib/plugins/editor-bridge';
 import RichEditor from '../index';
 
 const SAMPLE = [
@@ -85,6 +86,39 @@ describe('RichEditor', () => {
     await waitFor(() => expect(container.querySelector('.ProseMirror')).not.toBeNull());
     expect(container.querySelector('.ProseMirror h1')).toBeNull();
     expect(container.querySelector('.ProseMirror')!.textContent).toContain('# 不是标题');
+  });
+
+  it('通过插件插入真实 Markdown 块并正常回传文档', () => {
+    const onChange = vi.fn();
+    const { container } = render(<RichEditor initialContent="" fileType="markdown" onChange={onChange} />);
+    const api = getEditorBridge().createEditorAPI();
+    const markdown = '# 会议纪要\n\n- [ ] **行动**\n\n| 内容 |\n| --- |\n| 第一项 |\n\n```js\nconst x = 1;\n```';
+
+    act(() => api.insertMarkdown(markdown));
+
+    const editor = container.querySelector('.ProseMirror')!;
+    expect(editor.querySelector('h1')?.textContent).toBe('会议纪要');
+    expect(editor.querySelector('li strong')?.textContent).toBe('行动');
+    expect(editor.querySelector('li input[type="checkbox"]')).not.toBeNull();
+    expect(editor.querySelector('table td')?.textContent).toBe('第一项');
+    expect(editor.querySelector('.code-block-wrapper')).not.toBeNull();
+    expect(onChange).toHaveBeenCalledWith(expect.stringContaining('- [ ] **行动**'), expect.any(String));
+  });
+
+  it('插件不能把模板写入预览、只读或纯文本编辑器', () => {
+    const onChange = vi.fn();
+    const api = getEditorBridge().createEditorAPI();
+    const { rerender } = render(<RichEditor initialContent="保留" fileType="markdown" mode="preview" onChange={onChange} />);
+    expect(() => api.insertMarkdown('# 模板')).toThrow('当前 Markdown 编辑器不可编辑');
+
+    rerender(<RichEditor initialContent="保留" fileType="markdown" mode="edit" readOnly onChange={onChange} />);
+    expect(() => api.insertMarkdown('# 模板')).toThrow('当前 Markdown 编辑器不可编辑');
+
+    rerender(<RichEditor key="plain" initialContent="保留" fileType="plain" onChange={onChange} />);
+    expect(() => api.insertMarkdown('# 模板')).toThrow('需要活动的 Markdown 编辑器');
+    expect(() => api.getMarkdownSelection()).toThrow('需要活动的 Markdown 编辑器');
+    expect(api.getContent()).toBe('保留');
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('按源码位置定位：光标移到对应的顶层块并滚动到它', async () => {

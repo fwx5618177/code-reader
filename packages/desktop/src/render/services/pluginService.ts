@@ -17,10 +17,14 @@ import {
   resolveDependencies,
   type DependencyResolution,
 } from '@code-reader/plugin-system/lifecycle';
-import type { PluginPackage, PluginSignatureCheck } from '../types/electron';
+import { isPluginConfigurationProfileId, type PreferencePlugin, type PreferencePluginConfiguration,
+  type PreferencePluginConfigurationValue } from '@code-reader/vault-sync/preferences';
+import { CATALOG_REGISTRY } from '../../shared/plugin-market';
+import type { MarketListing, MarketPackageSelection, PluginPackage, PluginSignatureCheck } from '../types/electron';
 import { getEditorBridge } from '../lib/plugins/editor-bridge';
 import { createHostExtensionRegistry } from '../lib/plugins/extension-registry';
-import { currentPlatform, resolveKeybindings, type ResolvedKeybinding } from '../lib/plugins/keybindings';
+import { currentPlatform, pluginCommandShortcutId, pluginShortcutEntries, resolveKeybindings, type ResolvedKeybinding } from '../lib/plugins/keybindings';
+import { shortcutSettings } from './shortcutSettings';
 import { syncPluginLanguages } from '../lib/plugins/languages';
 import { validateManifest } from '../lib/plugins/manifest';
 import { PluginLoader } from '../lib/plugins/plugin-loader';
@@ -30,17 +34,21 @@ import {
   getPreference,
   grantAndEnable,
   grantedPermissions,
+  isValidConfigurationValue,
+  mergePluginPreferences,
   missingPermissions,
   removePreference,
   setConfigurationValue,
   type PluginPreferences,
 } from '../lib/plugins/preferences';
 import type { Permission } from '../lib/plugins/sandbox';
-import { clearPluginStorage } from '../lib/plugins/storage';
+import { clearPluginStorage, createPluginStorage } from '../lib/plugins/storage';
 import { pluginThemeKey, type AvailablePluginTheme } from '../lib/plugins/themes';
 import type {
   ConfigurationAPI,
   ConfigurationValue,
+  PluginConfigurationProperty,
+  PluginFileReader,
   PluginId,
   PluginLanguage,
   PluginManifest,
@@ -56,6 +64,8 @@ export type PluginStatus = 'disabled' | 'idle' | 'loading' | 'active' | 'error';
 export interface PluginEntry {
   id: PluginId;
   source: PluginSource;
+  revision?: string;
+  archiveSha256?: string;
   /** manifest 无效时为 null，原因见 errors */
   manifest: PluginManifest | null;
   errors: string[];
@@ -76,6 +86,19 @@ export interface PluginActivation {
   reason: string;
   /** 读取入口、创建 Worker 与执行 activate() 的总耗时（毫秒） */
   durationMs: number;
+}
+
+export interface PluginPreferenceRestoreResult {
+  id: PluginId;
+  error?: string;
+}
+
+interface SyncedConfigurationField {
+  id: string;
+  dataKey: string;
+  manifest: PluginManifest;
+  name: string;
+  property: PluginConfigurationProperty;
 }
 
 /** 等待用户确认的授权请求 */
@@ -99,6 +122,7 @@ export interface PluginCommand {
 /** 命令面板中的命令（附带生效的快捷键） */
 export interface ContributedCommand extends PluginCommand {
   keybinding?: string;
+  shortcutId?: string;
 }
 
 export interface ToolbarContributionItem extends PluginCommand {
@@ -115,6 +139,11 @@ export interface LanguageContributionItem extends PluginLanguage {
   pluginId: PluginId;
 }
 
+export interface FileReaderContributionItem extends PluginFileReader {
+  pluginId: PluginId;
+  pluginName: string;
+}
+
 /** 已启用插件（运行中或等待激活）贡献给界面的入口 */
 export interface PluginContributions {
   commands: ContributedCommand[];
@@ -126,6 +155,7 @@ export interface PluginContributions {
   /** 声明式贡献：启用即可用，不必激活插件 */
   themes: AvailablePluginTheme[];
   languages: LanguageContributionItem[];
+  fileTypes?: FileReaderContributionItem[];
 }
 
 export interface PluginSnapshot {
@@ -156,6 +186,11 @@ function byOrder<T>(items: Array<T & { order?: number }>): T[] {
   return items.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 }
 
+/** 精选插件的授权、配置与私有数据独立于同 ID 的用户插件。 */
+function pluginDataKey(pluginId: PluginId, source: PluginSource | undefined): string {
+  return source === 'catalog' ? `catalog:${pluginId}` : pluginId;
+}
+
 /** onStartup / onStartupFinished 最多等待的空闲时间：主线程持续繁忙时也在此之后激活 */
 const STARTUP_IDLE_TIMEOUT_MS = 2000;
 
@@ -172,6 +207,7 @@ class PluginService {
   private readonly loader = new PluginLoader({
     registry: this.registry,
     configurationFor: (manifest) => this.configurationFor(manifest),
+    storageFor: (pluginId) => createPluginStorage(pluginDataKey(pluginId, this.findEntry(pluginId)?.source)),
     // 插件之间的调用（沙箱已限定为本插件与声明的依赖）：目标尚在等待激活时先激活
     executeCommand: (pluginId, commandId, args) => this.executeCommand(pluginId, commandId, ...args),
   });
@@ -198,6 +234,10 @@ class PluginService {
   /** manifest 校验与签名策略产生的错误（不随运行状态清除） */
   private readonly packageErrors = new Map<PluginId, string[]>();
   private readonly configurationListeners = new Map<PluginId, Set<(key: string) => void>>();
+
+  constructor() {
+    shortcutSettings.subscribe(() => this.setSnapshot({ contributions: this.computeContributions(this.snapshot.plugins) }));
+  }
 
   // ======= 状态订阅 =======
 
@@ -252,7 +292,8 @@ class PluginService {
       for (const entry of this.snapshot.plugins) {
         // 按签名策略被阻止的插件保持原有偏好，不在启动时加载（原因显示在插件设置中）；
         // 插件更新后新增的权限在这里重新请求授权
-        if (entry.enabled && entry.manifest && !entry.blocked && missingPermissions(this.preferences, entry.manifest).length > 0) {
+        const key = pluginDataKey(entry.id, entry.source);
+        if (entry.enabled && entry.manifest && !entry.blocked && missingPermissions(this.preferences, entry.manifest, key).length > 0) {
           await this.ensureGranted(entry.id);
         }
       }
@@ -277,7 +318,8 @@ class PluginService {
         this.failed.delete(pluginId);
         if (!(await this.ensureGranted(pluginId))) return;
       } else {
-        await this.savePreferences(disable(this.preferences, pluginId));
+        const key = pluginDataKey(pluginId, this.findEntry(pluginId)?.source);
+        await this.savePreferences(disable(this.preferences, key));
       }
       await this.reconcile();
     });
@@ -304,18 +346,120 @@ class PluginService {
   }
 
   /** 从市场安装或更新；已启用的插件按新版本重新激活（新增权限会再次请求授权） */
-  async installFromMarket(registry: string, pluginId: PluginId): Promise<void> {
-    await window.electron.plugins.marketInstall(registry, pluginId);
+  async installFromMarket(registry: string, pluginId: PluginId, selection: MarketPackageSelection): Promise<void> {
+    await window.electron.plugins.marketInstall(registry, pluginId, selection);
     await this.reload(pluginId);
   }
 
-  uninstall(pluginId: PluginId): Promise<void> {
+  async exportPreferences(): Promise<PreferencePlugin[]> {
+    await this.refresh();
+    return this.snapshot.plugins.flatMap(({ id, source, revision, archiveSha256, enabled, manifest }) => manifest && revision
+      ? [{ id, source, revision, version: manifest.version, enabled, ...(archiveSha256 ? { archiveSha256 } : {}) }]
+      : []);
+  }
+
+  private *configurationFields(): Iterable<SyncedConfigurationField> {
+    for (const { id: pluginId, source, revision, manifest, blocked } of this.snapshot.plugins) {
+      if (!manifest || blocked || (source === 'user' && !revision)) continue;
+      const origin = source === 'user' ? revision : 'shared';
+      const dataKey = pluginDataKey(pluginId, source);
+      for (const [name, property] of Object.entries(manifest.contributes.configuration?.properties ?? {})) {
+        const id = `plugin:${source}:${pluginId}:${origin}:${name}`;
+        if (property.sync && isPluginConfigurationProfileId(id)) yield { id, dataKey, manifest, name, property };
+      }
+    }
+  }
+
+  private configurationProfileValue(field: SyncedConfigurationField, preferences: PluginPreferences): PreferencePluginConfigurationValue {
+    const value = getPreference(preferences, field.dataKey).configuration?.[field.name];
+    return isValidConfigurationValue(field.property, value) && value !== field.property.default ? value : null;
+  }
+
+  configurationProfile(): PreferencePluginConfiguration {
+    return Object.fromEntries(Array.from(this.configurationFields(), (field) => [field.id, this.configurationProfileValue(field, this.preferences)]));
+  }
+
+  refreshConfigurationProfile(): Promise<void> {
     return this.serialize(async () => {
+      const { plugins } = await settingsService.reload();
+      if (JSON.stringify(plugins) !== JSON.stringify(this.preferences)) this.adoptPreferences(plugins);
+    });
+  }
+
+  applyConfigurationProfile(profile: PreferencePluginConfiguration, expected?: PreferencePluginConfiguration): Promise<{ applied: number; skipped: number }> {
+    return this.serialize(async () => {
+      const candidates = Array.from(this.configurationFields()).flatMap((field) => {
+        const value = profile[field.id];
+        return value === null || isValidConfigurationValue(field.property, value) ? [{ field, value }] : [];
+      });
+      if (candidates.length) await this.commitPreferences((latest) => {
+        let updated = latest;
+        for (const { field, value } of candidates) {
+          const current = this.configurationProfileValue(field, latest);
+          const chosen = value === field.property.default ? null : value;
+          if (current === chosen) continue;
+          if (expected && current !== expected[field.id]) throw new Error('本机插件配置刚刚发生变更，请重新同步');
+          updated = setConfigurationValue(updated, field.manifest, field.name, chosen ?? undefined, field.dataKey);
+        }
+        return updated;
+      });
+      return { applied: candidates.length, skipped: Object.keys(profile).length - candidates.length };
+    });
+  }
+
+  restorePreferences(plugins: readonly PreferencePlugin[]): Promise<PluginPreferenceRestoreResult[]> {
+    return this.serialize(async () => {
+      await this.scan();
+      const errors = new Map<PluginId, string>();
+      let catalog: Promise<MarketListing> | undefined;
+      let markets: Promise<MarketListing> | undefined;
+      for (const plugin of plugins) {
+        if (this.findEntry(plugin.id)) continue;
+        try {
+          const archived = plugin.source === 'catalog' ? plugin.revision : plugin.archiveSha256;
+          if (!archived) throw new Error('本机没有对应版本，请通过原渠道安装');
+          const catalogOnly = plugin.source === 'catalog';
+          const listing = await (catalogOnly ? (catalog ??= window.electron.plugins.marketList('catalog'))
+            : (markets ??= window.electron.plugins.marketList()));
+          const matches = (candidate: MarketListing['plugins'][number]) => candidate.id === plugin.id && candidate.version === plugin.version &&
+            candidate.sha256 === archived && (candidate.registry === CATALOG_REGISTRY) === catalogOnly;
+          const item = listing.plugins.find(matches);
+          if (!item) throw new Error('本机配置的市场中没有匹配的版本和摘要');
+          await window.electron.plugins.marketInstall(item.registry, item.id, {
+            version: plugin.version, sha256: archived, restoreRevision: plugin.revision,
+          });
+        } catch (failure) { errors.set(plugin.id, errorMessage(failure)); }
+      }
+      await this.scan();
+      for (const plugin of plugins) {
+        if (errors.has(plugin.id)) continue;
+        try {
+          const entry = this.findEntry(plugin.id);
+          if (entry?.source !== plugin.source || entry.revision !== plugin.revision || entry.manifest?.version !== plugin.version) {
+            throw new Error('本机插件与档案中的来源、版本或内容摘要不一致');
+          }
+          if (plugin.enabled) {
+            this.failed.delete(plugin.id);
+            if (!(await this.ensureGranted(plugin.id))) throw new Error('未授权，插件保持停用');
+          } else if (entry.enabled) {
+            await this.savePreferences(disable(this.preferences, pluginDataKey(entry.id, entry.source)));
+          }
+        } catch (failure) { errors.set(plugin.id, errorMessage(failure)); }
+      }
+      await this.reconcile();
+      return plugins.map(({ id }) => errors.has(id) ? { id, error: errors.get(id) } : { id });
+    });
+  }
+
+  uninstall(pluginId: PluginId, source: PluginSource): Promise<void> {
+    return this.serialize(async () => {
+      if (this.findEntry(pluginId)?.source !== source) throw new Error('插件来源已变化，请刷新插件后重试');
+      const key = pluginDataKey(pluginId, source);
+      await window.electron.plugins.uninstall(pluginId, source);
       await this.loader.deactivate(pluginId);
-      await window.electron.plugins.uninstall(pluginId);
-      clearPluginStorage(pluginId);
+      clearPluginStorage(key);
       this.configurationListeners.delete(pluginId);
-      await this.savePreferences(removePreference(this.preferences, pluginId));
+      await this.savePreferences(removePreference(this.preferences, key));
       await this.scan();
       await this.reconcile();
     });
@@ -363,16 +507,11 @@ class PluginService {
   /** 修改插件配置；value 为 undefined 时恢复默认值。运行中的插件收到 onDidChange 通知 */
   setConfiguration(pluginId: PluginId, key: string, value: ConfigurationValue | undefined): Promise<void> {
     return this.serialize(async () => {
-      const manifest = this.findEntry(pluginId)?.manifest;
-      if (!manifest) throw new Error(`插件 ${pluginId} 的 manifest 无效`);
-      await this.savePreferences(setConfigurationValue(this.preferences, manifest, key, value));
-      for (const listener of this.configurationListeners.get(pluginId) ?? []) {
-        try {
-          listener(key);
-        } catch (error) {
-          console.error(`[插件:${pluginId}] 配置监听器出错:`, error);
-        }
-      }
+      const entry = this.findEntry(pluginId);
+      if (!entry?.manifest) throw new Error(`插件 ${pluginId} 的 manifest 无效`);
+      const dataKey = pluginDataKey(pluginId, entry.source);
+      const { manifest } = entry;
+      await this.commitPreferences((latest) => setConfigurationValue(latest, manifest, key, value, dataKey));
     });
   }
 
@@ -403,7 +542,7 @@ class PluginService {
   private usableManifest(entry: PluginEntry): PluginManifest | null {
     const { manifest } = entry;
     if (!manifest || entry.blocked || !entry.enabled) return null;
-    return missingPermissions(this.preferences, manifest).length === 0 ? manifest : null;
+    return missingPermissions(this.preferences, manifest, pluginDataKey(entry.id, entry.source)).length === 0 ? manifest : null;
   }
 
   /**
@@ -448,7 +587,8 @@ class PluginService {
   private async activate(pluginId: PluginId, reason: string): Promise<boolean> {
     if (this.loader.isActive(pluginId)) return true;
     const entry = this.findEntry(pluginId);
-    const manifest = entry && this.usableManifest(entry);
+    if (!entry) return false;
+    const manifest = this.usableManifest(entry);
     if (!manifest || !this.resolution.order.includes(pluginId) || this.failed.has(pluginId)) return false;
 
     for (const dependency of manifest.dependencies) {
@@ -462,8 +602,9 @@ class PluginService {
     this.patchEntry(pluginId, { status: 'loading', errors: [] });
     const started = performance.now();
     try {
-      const code = await window.electron.plugins.readEntry(pluginId, manifest.main);
-      await this.loader.activate(createWorkerPlugin(manifest, code), grantedPermissions(this.preferences, pluginId));
+      const code = await window.electron.plugins.readEntry(pluginId, manifest.main, entry.source, entry.revision);
+      const key = pluginDataKey(pluginId, entry.source);
+      await this.loader.activate(createWorkerPlugin(manifest, code), grantedPermissions(this.preferences, key));
       this.patchEntry(pluginId, {
         status: 'active',
         activation: { reason, durationMs: Math.round(performance.now() - started) },
@@ -483,20 +624,22 @@ class PluginService {
     if (!manifest) throw new Error(`插件 ${pluginId} 的 manifest 无效，无法启用`);
     if (entry.blocked) throw new Error(entry.blocked);
 
-    const missing = missingPermissions(this.preferences, manifest);
+    const key = pluginDataKey(pluginId, entry.source);
+    const missing = missingPermissions(this.preferences, manifest, key);
     if (missing.length > 0 && !(await this.requestPermissions(manifest, missing))) {
-      await this.savePreferences(disable(this.preferences, pluginId));
+      await this.savePreferences(disable(this.preferences, key));
       return false;
     }
-    await this.savePreferences(grantAndEnable(this.preferences, manifest));
+    await this.savePreferences(grantAndEnable(this.preferences, manifest, key));
     return true;
   }
 
   // ======= 配置 =======
 
   private configurationFor(manifest: PluginManifest): ConfigurationAPI {
+    const pluginKey = pluginDataKey(manifest.id, this.findEntry(manifest.id)?.source);
     return {
-      get: (key) => configurationValues(this.preferences, manifest)[key]!,
+      get: (key) => configurationValues(this.preferences, manifest, pluginKey)[key]!,
       onDidChange: (listener) => {
         const listeners = this.configurationListeners.get(manifest.id) ?? new Set();
         listeners.add(listener);
@@ -532,31 +675,30 @@ class PluginService {
       };
     };
 
-    const keybindings = resolveKeybindings(
-      usable.flatMap((entry) =>
-        entry.manifest.contributes.keybindings
-          .filter((binding) => available(entry, binding.command))
-          .map((binding) => ({
-            pluginId: entry.id,
-            pluginName: entry.manifest.name,
-            binding,
-            commandTitle: commandInfo(entry, binding.command).title,
-          }))
-      ),
-      currentPlatform()
-    );
-    const keybindingLabel = (pluginId: PluginId, commandId: string) =>
-      keybindings.find((item) => !item.conflict && item.pluginId === pluginId && item.binding.command === commandId)?.label;
+    const overrides = shortcutSettings.snapshot();
+    const shortcutCommands = usable.flatMap((entry) => entry.manifest.contributes.commands
+      .filter((command) => available(entry, command.id))
+      .map((command) => ({
+        info: { ...commandInfo(entry, command.id), shortcutId: pluginCommandShortcutId(entry.source, entry.id, command.id) },
+        defaults: entry.manifest.contributes.keybindings.filter((binding) => binding.command === command.id),
+      })));
+    const keybindings = resolveKeybindings(shortcutCommands.flatMap(({ info, defaults }) =>
+      pluginShortcutEntries(info, defaults, overrides[info.shortcutId])), currentPlatform(), overrides);
+    const labels = new Map<string, string[]>();
+    for (const { shortcutId, conflict, label } of keybindings) {
+      if (!shortcutId || conflict) continue;
+      const list = labels.get(shortcutId) ?? [];
+      list.push(label);
+      labels.set(shortcutId, list);
+    }
+    const fileTypes = usable.flatMap((entry) => entry.enabled && !entry.blocked && entry.grantedPermissions.includes('ui:file-reader')
+      ? (entry.manifest.contributes.fileTypes ?? []).map((reader) => ({ ...reader, pluginId: entry.id, pluginName: entry.manifest.name })) : []);
 
     return {
-      commands: usable.flatMap((entry) =>
-        entry.manifest.contributes.commands
-          .filter((command) => available(entry, command.id))
-          .map((command) => {
-            const keybinding = keybindingLabel(entry.id, command.id);
-            return { ...commandInfo(entry, command.id), ...(keybinding ? { keybinding } : {}) };
-          })
-      ),
+      commands: shortcutCommands.map(({ info }) => {
+        const keybinding = labels.get(info.shortcutId)?.join(' / ');
+        return { ...info, ...(keybinding ? { keybinding } : {}) };
+      }),
       keybindings,
       slashItems: byOrder(
         usable.flatMap((entry) =>
@@ -589,6 +731,7 @@ class PluginService {
       languages: declarative.flatMap((entry) =>
         entry.manifest.contributes.languages.map((language) => ({ ...language, pluginId: entry.id }))
       ),
+      ...(fileTypes.length > 0 ? { fileTypes } : {}),
     };
   }
 
@@ -605,41 +748,72 @@ class PluginService {
     const errors = item.blocked ? [...validation.errors, item.blocked] : validation.errors;
     this.packageErrors.set(item.id, errors);
     const active = this.loader.isActive(item.id);
+    const key = pluginDataKey(item.id, item.source);
     return {
       id: item.id,
       source: item.source,
+      revision: item.revision,
+      archiveSha256: item.archiveSha256,
       manifest: validation.manifest,
       errors,
-      enabled: getPreference(this.preferences, item.id).enabled,
-      grantedPermissions: grantedPermissions(this.preferences, item.id),
+      enabled: getPreference(this.preferences, key).enabled,
+      grantedPermissions: grantedPermissions(this.preferences, key),
       status: active ? 'active' : validation.manifest && !item.blocked ? 'disabled' : 'error',
       signature: item.signature,
       blocked: item.blocked,
-      configuration: validation.manifest ? configurationValues(this.preferences, validation.manifest) : {},
+      configuration: validation.manifest ? configurationValues(this.preferences, validation.manifest, key) : {},
       activation: active ? (this.findEntry(item.id)?.activation ?? null) : null,
     };
   }
 
   private async scan(): Promise<void> {
     const { pluginsDir, packages } = await window.electron.plugins.list();
-    // 已从目录中消失的插件随之停用
+    // 插件消失或来源切换后，停用已加载的代码。
     for (const entry of this.snapshot.plugins) {
-      if (!packages.some((item) => item.id === entry.id)) await this.loader.deactivate(entry.id);
+      if (!packages.some((item) => item.id === entry.id && item.source === entry.source && item.revision === entry.revision)) {
+        await this.loader.deactivate(entry.id);
+      }
     }
     this.setSnapshot({ pluginsDir, plugins: packages.map((item) => this.toEntry(item)) });
   }
 
   private async savePreferences(preferences: PluginPreferences): Promise<void> {
-    this.preferences = preferences;
-    await settingsService.update({ plugins: preferences });
-    this.setSnapshot({
-      plugins: this.snapshot.plugins.map((entry) => ({
-        ...entry,
-        enabled: getPreference(preferences, entry.id).enabled,
-        grantedPermissions: grantedPermissions(preferences, entry.id),
-        configuration: entry.manifest ? configurationValues(preferences, entry.manifest) : {},
-      })),
+    const previous = this.preferences;
+    await this.commitPreferences((latest) => mergePluginPreferences(latest, previous, preferences));
+  }
+
+  private async commitPreferences(transform: (latest: PluginPreferences) => PluginPreferences): Promise<void> {
+    const { plugins } = await settingsService.update((settings) => {
+      const next = transform(settings.plugins);
+      return next === settings.plugins ? {} : { plugins: next };
     });
+    this.adoptPreferences(plugins);
+  }
+
+  private adoptPreferences(preferences: PluginPreferences): void {
+    const previous = this.snapshot.plugins;
+    this.preferences = preferences;
+    const plugins = previous.map((entry) => {
+        const key = pluginDataKey(entry.id, entry.source);
+        return {
+          ...entry,
+          enabled: getPreference(preferences, key).enabled,
+          grantedPermissions: grantedPermissions(preferences, key),
+          configuration: entry.manifest ? configurationValues(preferences, entry.manifest, key) : {},
+        };
+    });
+    this.setSnapshot({ plugins });
+    for (const [index, entry] of plugins.entries()) {
+      const listeners = this.configurationListeners.get(entry.id);
+      if (!listeners) continue;
+      for (const [key, value] of Object.entries(entry.configuration)) {
+        if (previous[index]?.configuration[key] === value) continue;
+        for (const listener of listeners) {
+          try { listener(key); }
+          catch (error) { console.error(`[插件:${entry.id}] 配置监听器出错:`, error); }
+        }
+      }
+    }
   }
 
   private requestPermissions(manifest: PluginManifest, permissions: Permission[]): Promise<boolean> {

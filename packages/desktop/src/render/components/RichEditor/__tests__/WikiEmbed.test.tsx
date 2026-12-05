@@ -4,9 +4,11 @@
 
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import RichEditor from '../index';
+import { DocumentPreview } from '../DocumentPreview';
 import { LinkResolverContext, type LinkResolver } from '../../../lib/links';
+import type { KnowledgeItem } from '../../../types/knowledge';
 
 /** 以固定笔记内容构造链接解析器 */
 function resolverFor(notes: Record<string, string>): LinkResolver {
@@ -15,6 +17,7 @@ function resolverFor(notes: Record<string, string>): LinkResolver {
       target in notes ? { kind: 'note', title: target, content: notes[target], format: 'markdown' } : null,
     headings: () => [],
     blocks: () => [],
+    markdownReference: () => undefined,
   };
 }
 
@@ -38,6 +41,26 @@ function renderEditor(
 }
 
 describe('RichEditor 块级嵌入', () => {
+  it('预览中嵌入笔记的普通链接沿用被嵌入文件的目录', () => {
+    const item: KnowledgeItem = {
+      id: 'file', title: '资料.pdf', relativeFilePath: '子目录/资料.pdf', type: 'document', status: 'ready',
+      createdAt: new Date(0), updatedAt: new Date(0), isFavorite: false, isPinned: false, isIndexed: false, tagIds: [], viewCount: 0,
+    };
+    const reference = { item, heading: null };
+    const markdownReference = vi.fn((_href: string, id?: string) => id === 'embedded' ? reference : undefined);
+    const open = vi.fn();
+    const resolver: LinkResolver = {
+      ...resolverFor({}), markdownReference, openMarkdownReference: open,
+      resolveEmbed: () => ({ kind: 'note', id: 'embedded', title: '资料', content: '[原件](./资料.pdf)', format: 'markdown' }),
+    };
+    const { getByText } = render(<LinkResolverContext.Provider value={resolver}>
+      <DocumentPreview content="![[资料]]" format="markdown" documentId="host" sourceFile onWikiLinkClick={open} />
+    </LinkResolverContext.Provider>);
+    fireEvent.click(getByText('原件'));
+    expect(markdownReference).toHaveBeenCalledWith(expect.any(String), 'embedded');
+    expect(open).toHaveBeenCalledWith(reference);
+  });
+
   it('只读渲染被嵌入的章节，链接目标更新后刷新', async () => {
     const { container, update } = renderEditor(
       '前文\n\n![[笔记#第二节]]\n',

@@ -358,6 +358,10 @@ export class EditorModel implements IEditorModel {
     return this.lastSavedContentHash ?? this.lastSaved?.get() ?? null;
   }
 
+  getLastSavedDocument(): { title: string; content: string } | null {
+    return this.lastSaved;
+  }
+
   /**
    * 把当前内容记为已保存（内容刚从存储读出、与存储一致时）。
    * 不计算哈希：之后判断有无未保存的修改直接比较内容，哈希在确实需要时才算

@@ -6,9 +6,16 @@
 // ================================
 
 import type { KnowledgeItem, Tag } from '../../types/knowledge';
+import { DOCUMENT_EXTENSIONS, isBaseFile, isCanvasFile } from '@code-reader/reading-formats/document-extensions';
+import { rewriteCanvasFilePaths } from '@code-reader/vault-views/canvas-document';
+import { createCanvasFiles } from '../canvas/canvas-files';
+import { rewriteBasePaths } from '@code-reader/vault-views/base-paths';
 import type { Folder } from '../folders/types';
-import { displayTitle, textExtension } from '../links/link-index';
+import { displayTitle, normalizeLinkTarget, textExtension } from '../links/link-index';
+import { rewriteWikiTargets } from '../links/rename';
+import { documentProperties, hasFrontMatterTags, setFrontMatterTags } from '../markdown/front-matter';
 import { fileExtension, TitleRegistry } from './common';
+import { locateFrontmatter, splitFrontmatter } from '@code-reader/vault-views/markdown-frontmatter';
 import { buildKnowledgeExport, KNOWLEDGE_EXPORT_FILE } from './json-format';
 
 export type ExportFormat = 'markdown' | 'json';
@@ -55,21 +62,53 @@ function yamlString(value: string): string {
   return JSON.stringify(value);
 }
 
+function exportProperties(item: KnowledgeItem, tagNames: string[]): Map<string, string[]> {
+  const fields = new Map([['type', [`type: ${item.type}`]]]);
+  if (tagNames.length > 0) fields.set('tags', ['tags:', ...tagNames.map((name) => `  - ${yamlString(name)}`)]);
+  fields.set('created', [`created: ${item.createdAt.toISOString()}`]);
+  fields.set('updated', [`updated: ${item.updatedAt.toISOString()}`]);
+  if (item.sourceUrl) fields.set('source', [`source: ${yamlString(item.sourceUrl)}`]);
+  if (item.summary) fields.set('summary', [`summary: ${yamlString(item.summary)}`]);
+
+  // 旧版 Obsidian 导入把原属性从正文移到了 metadata，导出时补回缺失的属性。
+  const legacy = item.metadata?.frontmatter;
+  if (legacy && typeof legacy === 'object' && !Array.isArray(legacy)) {
+    for (const [key, value] of Object.entries(legacy)) {
+      if (fields.has(key) || !/^[\p{L}\p{N}_ -]+$/u.test(key)) continue;
+      if (typeof value === 'string' || (Array.isArray(value) && value.every((entry) => typeof entry === 'string'))) {
+        fields.set(key, [`${key}: ${JSON.stringify(value)}`]);
+      }
+    }
+  }
+  return fields;
+}
+
 /** Markdown 头部 YAML */
 export function frontmatterFor(item: KnowledgeItem, tagNames: string[]): string {
-  const lines = [`type: ${item.type}`];
-  if (tagNames.length > 0) lines.push('tags:', ...tagNames.map((name) => `  - ${yamlString(name)}`));
-  lines.push(`created: ${item.createdAt.toISOString()}`, `updated: ${item.updatedAt.toISOString()}`);
-  if (item.sourceUrl) lines.push(`source: ${yamlString(item.sourceUrl)}`);
-  if (item.summary) lines.push(`summary: ${yamlString(item.summary)}`);
+  const lines = [...exportProperties(item, tagNames).values()].flat();
   return `---\n${lines.join('\n')}\n---\n\n`;
 }
 
+/** 保留已有 YAML 的字面内容，在同一段头部补齐条目属性 */
+function markdownNote(item: KnowledgeItem, tagNames: string[], original: string): string {
+  const { data, header } = splitFrontmatter(original);
+  if (!header) return frontmatterFor(item, tagNames) + original;
+
+  const hasTags = hasFrontMatterTags(original);
+  const tags = [...new Set([...documentProperties(original).tags, ...tagNames])];
+  const content = hasTags ? setFrontMatterTags(original, tags) : original;
+  const fields = exportProperties(item, hasTags ? [] : tags);
+  for (const key of Object.keys(data)) fields.delete(key);
+  if (fields.size === 0) return content;
+  const { yamlEnd, eol } = locateFrontmatter(content)!;
+  return content.slice(0, yamlEnd) + [...fields.values()].flat().join(eol) + eol + content.slice(yamlEnd);
+}
+
 /** 非笔记条目的 Markdown 正文：正文 / 要点 / 转写 */
-function companionBody(item: KnowledgeItem, attachmentName: string | null): string {
+function companionBody(item: KnowledgeItem, content: string, attachmentName: string | null): string {
   const parts: string[] = [];
   if (attachmentName) parts.push(item.type === 'image' ? `![[${attachmentName}]]` : `[[${attachmentName}]]`);
-  if (item.content) parts.push(item.content);
+  if (content) parts.push(content);
   if (item.keyPoints?.length) parts.push(`## 要点\n\n${item.keyPoints.map((point) => `- ${point}`).join('\n')}`);
   if (item.transcript) parts.push(`## 转写\n\n${item.transcript}`);
   return parts.join('\n\n');
@@ -99,6 +138,41 @@ function attachmentFileName(item: KnowledgeItem): string {
   const extension = fileExtension(item.filePath ?? '');
   const title = safeName(item.title);
   return extension && fileExtension(title) !== extension ? `${title}.${extension}` : title;
+}
+
+/** 先确定实际文件名，防止规整、重名或补扩展名后留下旧链接。 */
+function planMarkdownExport(items: KnowledgeItem[]) {
+  const names = new TitleRegistry();
+  const targets = new Map<string, { item: KnowledgeItem; filename: string }>();
+  const planned = items.map((item) => {
+    const canvas = item.type === 'note' && isCanvasFile(item.title);
+    const base = item.type === 'note' && isBaseFile(item.title);
+    const extension = item.type === 'note' ? (canvas ? '.canvas' : base ? '.base' : textExtension(item.title) || '.md') : '';
+    const attachment = item.type !== 'note' && item.filePath ? names.claim(attachmentFileName(item)) : null;
+    const title = canvas || base ? item.title.slice(0, -extension.length) : displayTitle(item.title);
+    const filename = item.type === 'note' ? names.claim(safeName(title) + extension) : null;
+    return { item, extension, filename, attachment };
+  }).map((entry) => {
+    const { item, attachment, filename } = entry;
+    const hasText = Boolean(item.content || item.summary || item.keyPoints?.length || item.transcript);
+    const companion = !filename && (!attachment || hasText || item.tagIds.length > 0 || item.sourceUrl)
+      ? names.claim(`${safeName(displayTitle(item.title))}.md`)
+      : null;
+    const target = filename ?? attachment ?? companion;
+    const key = normalizeLinkTarget(item.title);
+    const previous = targets.get(key);
+    if (target && (!previous || previous.item.updatedAt < item.updatedAt)) targets.set(key, { item, filename: target });
+    return { ...entry, companion };
+  });
+
+  return {
+    planned,
+    rewrite: (content: string) => rewriteWikiTargets(content, (target) => {
+      const destination = targets.get(normalizeLinkTarget(target));
+      if (!destination) return undefined;
+      return textExtension(target) ? destination.filename : displayTitle(destination.filename);
+    }).content,
+  };
 }
 
 /**
@@ -148,31 +222,48 @@ export async function writeExport(
     return result;
   }
 
-  const names = new DirectoryNames();
-  for (const [index, item] of input.items.entries()) {
+  const { planned, rewrite } = planMarkdownExport(input.items);
+  const originalFiles = createCanvasFiles(input.items, folderPathOf);
+  const exportedPaths = new Map(planned.map(({ item, filename, attachment, companion }) => [
+    item.id, joinPath(folderPathOf(item.folderId), (filename ?? attachment ?? companion)!),
+  ]));
+  const exportedFolders = new Map(input.folders.map(({ id }) => {
+    const folder = folderPathOf(id);
+    return [folder.join('/'), folder.map(safeName).join('/')];
+  }));
+  for (const [index, { item, extension, filename, attachment, companion }] of planned.entries()) {
     const directory = folderPathOf(item.folderId);
     const tags = item.tagIds.flatMap((id) => tagName.get(id) ?? []);
     try {
-      if (item.type === 'note') {
-        // 笔记保留原扩展名（.md / .tex / .txt）；只有 Markdown 写入头部 YAML
-        const extension = textExtension(item.title) || '.md';
-        const name = names.claim(directory, safeName(displayTitle(item.title)) + extension);
-        const header = extension === '.md' || extension === '.markdown' ? frontmatterFor(item, tags) : '';
-        await transfer.writeExportFile(exportId, joinPath(directory, name), header + (item.content ?? ''));
+      const content = item.content ?? '';
+      if (filename) {
+        let document = content;
+        if (DOCUMENT_EXTENSIONS.markdown.includes(extension.toLowerCase())) {
+          document = markdownNote(item, tags, rewrite(content));
+        } else if (isCanvasFile(filename)) {
+          document = rewriteCanvasFilePaths(content, (path) => {
+            const destination = originalFiles.resolve(path);
+            return destination && exportedPaths.get(destination.item.id);
+          });
+        } else if (isBaseFile(filename)) {
+          document = rewriteBasePaths(content, {
+            folder: (path) => exportedFolders.get(path),
+            file: (path) => {
+              const entry = originalFiles.resolve(path);
+              return entry && exportedPaths.get(entry.item.id);
+            },
+          });
+        }
+        await transfer.writeExportFile(exportId, joinPath(directory, filename), document);
         result.files += 1;
       } else {
-        let attachmentName: string | null = null;
-        if (item.filePath) {
-          attachmentName = names.claim(directory, attachmentFileName(item));
-          await transfer.copyExportFile(exportId, joinPath(directory, attachmentName), item.filePath);
+        if (attachment && item.filePath) {
+          await transfer.copyExportFile(exportId, joinPath(directory, attachment), item.filePath);
           result.files += 1;
         }
-        const body = companionBody(item, attachmentName);
-        const hasText = !!(item.content || item.summary || item.keyPoints?.length || item.transcript);
-        // 只有附件、没有任何文字、标签与来源的条目不写说明文件
-        if (!attachmentName || hasText || tags.length > 0 || item.sourceUrl) {
-          const name = names.claim(directory, `${safeName(displayTitle(item.title))}.md`);
-          await transfer.writeExportFile(exportId, joinPath(directory, name), frontmatterFor(item, tags) + body);
+        if (companion) {
+          const body = companionBody(item, rewrite(content), attachment);
+          await transfer.writeExportFile(exportId, joinPath(directory, companion), frontmatterFor(item, tags) + body);
           result.files += 1;
         }
       }

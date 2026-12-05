@@ -130,10 +130,12 @@ const app = Object.freeze({
   editor: Object.freeze({
     getContent: () => call('editor.getContent'),
     getSelection: () => call('editor.getSelection'),
+    getMarkdownSelection: () => call('editor.getMarkdownSelection'),
     getCursorPosition: () => call('editor.getCursorPosition'),
     setContent: (content: string) => call('editor.setContent', content),
     replaceSelection: (text: string) => call('editor.replaceSelection', text),
     insertText: (text: string) => call('editor.insertText', text),
+    insertMarkdown: (markdown: string) => call('editor.insertMarkdown', markdown),
     setCursorPosition: (line: number, column: number) => call('editor.setCursorPosition', line, column),
     /** 活动文档的语言：markdown / latex / plain（需要 editor:read 权限） */
     getLanguage: () => call('editor.getLanguage'),

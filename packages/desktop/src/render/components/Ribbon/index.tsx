@@ -21,9 +21,12 @@ import {
   Link2,
   Puzzle,
   BookOpen,
+  PanelsTopLeft,
+  FileSearch,
 } from 'lucide-react';
 import { AppMode, MODE_SIDEBAR_PANELS, SidebarPanel } from '../../types/app-modes';
 import { pluginService } from '../../services/pluginService';
+import { useShortcutLabels } from '../../hooks/useShortcutLabels';
 import Tooltip from '../Tooltip';
 import styles from './Ribbon.module.scss';
 
@@ -40,6 +43,10 @@ interface RibbonProps {
   onOpenSettings?: () => void;
   onOpenGuide?: () => void;
   onOpenSearch?: () => void;
+  onOpenBookmarks?: () => void;
+  onOpenWorkspaceLayouts?: () => void;
+  onOpenQuickSwitcher?: () => void;
+  quickSwitcherAvailable?: boolean;
 }
 
 interface RibbonButtonProps {
@@ -119,8 +126,13 @@ const Ribbon: React.FC<RibbonProps> = ({
   currentMode = 'knowledge',
   onOpenSettings,
   onOpenGuide,
+  onOpenBookmarks,
+  onOpenWorkspaceLayouts,
+  onOpenQuickSwitcher,
+  quickSwitcherAvailable,
 }) => {
   const showPluginViews = useSyncExternalStore(pluginService.subscribe, hasPluginViews);
+  const shortcuts = useShortcutLabels();
   // 「插件视图」只在有插件贡献视图时显示
   const navigationButtons = MODE_SIDEBAR_PANELS[currentMode].filter(
     (button) => button.id !== 'plugins' || showPluginViews
@@ -135,14 +147,18 @@ const Ribbon: React.FC<RibbonProps> = ({
           <RibbonButton
             icon={<PlusCircle size={20} />}
             label="快速笔记"
-            shortcut="⌘N"
+            shortcut={shortcuts.quickNote}
             onClick={onQuickNote || (() => {})}
           />
+          {onOpenBookmarks && <RibbonButton icon={<Bookmark size={20} />} label="知识库书签" onClick={onOpenBookmarks} />}
+          {onOpenWorkspaceLayouts && <RibbonButton icon={<PanelsTopLeft size={20} />} label="工作区布局" onClick={onOpenWorkspaceLayouts} />}
+          {onOpenQuickSwitcher && <RibbonButton icon={<FileSearch size={20} />} label="快速切换笔记"
+            shortcut={shortcuts.quickSwitcher} disabled={!quickSwitcherAvailable} onClick={onOpenQuickSwitcher} />}
           {currentMode === 'knowledge' && (
             <RibbonButton
               icon={<Mic size={20} />}
               label="快速录音"
-              shortcut="⌘⇧R"
+              shortcut={shortcuts.quickRecording}
               onClick={onStartRecording || (() => {})}
             />
           )}
@@ -175,7 +191,7 @@ const Ribbon: React.FC<RibbonProps> = ({
         <RibbonButton
           icon={<Settings size={20} />}
           label="设置"
-          shortcut="⌘,"
+          shortcut={shortcuts.settings}
           onClick={() => onOpenSettings?.()}
         />
       </div>

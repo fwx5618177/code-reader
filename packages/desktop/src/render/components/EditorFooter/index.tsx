@@ -5,6 +5,7 @@ import styles from './EditorFooter.module.scss';
 export interface EditorFooterProps {
   /** 是否有正在编辑的文档；为 false 时不显示字数与保存状态（以免展示已关闭文档的数据），只显示中性提示 */
   hasDocument?: boolean;
+  showCounts?: boolean;
   /** Character count */
   charCount: number;
   /** Word count (Chinese chars + English words) */
@@ -54,6 +55,7 @@ const DEFAULT_HINTS = [{ key: '⌘S', label: '保存' }];
 
 export const EditorFooter: React.FC<EditorFooterProps> = ({
   hasDocument = true,
+  showCounts = true,
   charCount,
   wordCount,
   isDirty = false,
@@ -99,13 +101,15 @@ export const EditorFooter: React.FC<EditorFooterProps> = ({
       <div className={styles.stats}>
         {hasDocument ? (
           <>
-            <span className={styles.statItem}>
-              <FileText size={12} />
-              <span>{charCount} 字符</span>
-            </span>
-            <span className={styles.statItem}>
-              <span>{wordCount} 字</span>
-            </span>
+            {showCounts && <>
+              <span className={styles.statItem}>
+                <FileText size={12} />
+                <span>{charCount} 字符</span>
+              </span>
+              <span className={styles.statItem}>
+                <span>{wordCount} 字</span>
+              </span>
+            </>}
             {renderSaveStatus()}
           </>
         ) : (

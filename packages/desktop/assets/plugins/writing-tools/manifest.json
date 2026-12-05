@@ -30,6 +30,7 @@
       "properties": {
         "dateFormat": {
           "type": "string",
+          "sync": true,
           "default": "iso-weekday",
           "enum": ["iso-weekday", "iso", "chinese"],
           "enumDescriptions": ["2026-01-01 星期四", "2026-01-01", "2026年1月1日"],
@@ -37,6 +38,7 @@
         },
         "readingSpeed": {
           "type": "number",
+          "sync": true,
           "default": 400,
           "minimum": 100,
           "maximum": 2000,
@@ -44,6 +46,7 @@
         },
         "showStatusBar": {
           "type": "boolean",
+          "sync": true,
           "default": true,
           "description": "在状态栏显示字数与目标进度"
         }

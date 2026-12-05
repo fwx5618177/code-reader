@@ -55,6 +55,7 @@ export interface LatexAnalysis {
   folds: LatexFoldRange[];
   outline: LatexOutlineEntry[];
   info: LatexDocumentInfo;
+  bibliography?: import('./bibliography').BibliographyReferences;
 }
 
 export function analyzeLatex(source: string): LatexAnalysis {
@@ -260,6 +261,10 @@ function assembleAnalysis(source: string, parts: AnalysisParts): LatexAnalysis {
     diagnostics,
     folds,
     outline: sections.map((section) => ({ text: plainTitle(section.title), level: section.level, from: section.from })),
+    bibliography: {
+      sources: [...new Set(parts.crossReferences.bibliographySources)],
+      citations: [...new Set(parts.crossReferences.citations.map(({ key }) => key))],
+    },
     info: {
       title: plainTitle(parts.metadata.title ?? '') || undefined,
       authors: (parts.metadata.author ?? []).map(plainTitle).filter(Boolean),

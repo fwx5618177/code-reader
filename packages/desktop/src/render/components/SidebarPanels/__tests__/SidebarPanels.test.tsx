@@ -117,7 +117,8 @@ describe('CalendarPanel', () => {
   ];
 
   function renderCalendar() {
-    const props = { onOpenItem: vi.fn(), onOpenDiary: vi.fn(), onCreateDiary: vi.fn() };
+    const props = { onOpenItem: vi.fn(), onOpenDiary: vi.fn(), onDiarySettings: vi.fn(), diaryReady: true,
+      diaryForDay: (day: string) => day === '2026-10-17' ? '旧日记/日记 2026-10-17.md' : undefined };
     render(<CalendarPanel items={items} {...props} />);
     return props;
   }
@@ -134,7 +135,9 @@ describe('CalendarPanel', () => {
     expect(props.onOpenItem).toHaveBeenCalledWith('clip');
 
     fireEvent.click(screen.getByRole('button', { name: /打开日记/ }));
-    expect(props.onOpenDiary).toHaveBeenCalledWith('diary');
+    expect(props.onOpenDiary).toHaveBeenCalledWith('2026-10-17');
+    fireEvent.click(screen.getByRole('button', { name: '日记设置' }));
+    expect(props.onDiarySettings).toHaveBeenCalledTimes(1);
   });
 
   it('选择其他日期可创建当天日记；切换月份与回到今天', () => {
@@ -142,8 +145,7 @@ describe('CalendarPanel', () => {
     fireEvent.click(screen.getByRole('gridcell', { name: /10 月 15 日/ }));
     expect(screen.getByText(/10 月 15 日 · 新建 1 个条目/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /写这天的日记/ }));
-    const [date] = props.onCreateDiary.mock.calls[0];
-    expect([date.getFullYear(), date.getMonth(), date.getDate()]).toEqual([2026, 9, 15]);
+    expect(props.onOpenDiary).toHaveBeenCalledWith('2026-10-15');
 
     fireEvent.click(screen.getByRole('button', { name: '下一月' }));
     expect(screen.getByText('2026 年 11 月')).toBeTruthy();

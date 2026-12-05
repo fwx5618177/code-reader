@@ -2,11 +2,16 @@
 // 全局搜索（⌘P）
 // - 全文：同时搜索写作文档与知识库条目，按组展示
 // - 精确：在全部条目正文中逐行查找（区分大小写 / 全词 / 正则），列出命中行，打开后定位到该行
+// - 知识库查询：通过原目录索引搜索标签、属性、正文及其位置
 // 检索见 useGlobalSearch
 // ================================
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Clock, Filter, Search, X } from 'lucide-react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, BookmarkPlus, Clock, Filter, Search, X } from 'lucide-react';
+import type { SearchHit as VaultSearchHit } from '@code-reader/vault-search/engine';
+import type { BookmarkSearchDisplay } from '@code-reader/vault-views/bookmarks';
+import { BookmarkSearchControls } from '@code-reader/vault-views/bookmark-panel';
+import { VaultQueryContext } from '../../lib/vault-query/context';
 import type { KnowledgeItemType } from '../../types/knowledge';
 import { ITEM_TYPE_ICONS, ITEM_TYPE_LABELS } from '../ReadingWorkspace/item-type';
 import { SEARCH_GROUPS, type SearchHit } from './search-results';
@@ -14,6 +19,8 @@ import { useExactSearch, useGlobalSearch } from './useGlobalSearch';
 import type { SourceLocation } from '../../lib/markdown';
 import { lineSegments, type ExactItemHit, type ExactLineHit, type ExactSearchOptions } from './exact-search';
 import { Snippet } from './Snippet';
+import { VaultQueryHelp, VaultQueryResults } from './VaultQueryResults';
+import { useVaultPanelQuery } from './useVaultPanelQuery';
 import styles from './SearchPanel.module.scss';
 
 interface SearchPanelProps {
@@ -21,9 +28,17 @@ interface SearchPanelProps {
   onClose: () => void;
   /** 打开命中的条目：由调用方按条目类型决定进入写作、阅读还是知识库；精确查找带上命中行的位置 */
   onOpenItem: (id: string, location?: SourceLocation) => void;
+  savedQuery?: { query: string; display?: BookmarkSearchDisplay };
+  onBookmarkQuery?: (query: string, display?: BookmarkSearchDisplay) => void;
 }
 
-type SearchMode = 'fulltext' | 'exact';
+type SearchMode = 'fulltext' | 'exact' | 'vault';
+
+const SEARCH_MODES = [
+  { value: 'fulltext', title: '全文' },
+  { value: 'exact', title: '精确' },
+  { value: 'vault', title: '知识库查询' },
+] as const;
 
 /** 精确查找的选项开关 */
 const EXACT_OPTIONS: ReadonlyArray<{ key: keyof ExactSearchOptions; label: string; title: string }> = [
@@ -43,32 +58,48 @@ const HISTORY_LIMIT = 10;
 
 const ITEM_TYPES = Object.keys(ITEM_TYPE_LABELS) as KnowledgeItemType[];
 
-const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }) => {
+const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem, savedQuery, onBookmarkQuery }) => {
   const [query, setQuery] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [typeFilter, setTypeFilter] = useState<KnowledgeItemType[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [searchHistory, setSearchHistory] = useState<string[]>([]);
+  const [vaultHistory, setVaultHistory] = useState<string[]>([]);
   const [mode, setMode] = useState<SearchMode>('fulltext');
+  const [display, setDisplay] = useState<BookmarkSearchDisplay>({});
+  const [composing, setComposing] = useState(false);
   const [exactOptions, setExactOptions] = useState<ExactSearchOptions>({
     caseSensitive: false,
     wholeWord: false,
     useRegex: false,
   });
+  useEffect(() => {
+    if (savedQuery) { setMode('vault'); setQuery(savedQuery.query); setTypeFilter([]); setDisplay(savedQuery.display ?? {}); }
+  }, [savedQuery]);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
+  const composingRef = useRef(false);
 
   const exactMode = mode === 'exact';
-  const { groups, isLoading: fulltextLoading } = useGlobalSearch(exactMode ? '' : query);
+  const vaultMode = mode === 'vault';
+  const vault = useContext(VaultQueryContext);
+  const text = query.trim();
+  const vaultQuery = useVaultPanelQuery(isOpen && vaultMode && !composing ? vault?.subscribe : undefined, text, display);
+  const { groups, isLoading: fulltextLoading } = useGlobalSearch(mode === 'fulltext' ? query : '');
   const exact = useExactSearch(query, exactOptions, exactMode);
-  const isLoading = exactMode ? exact.isLoading : fulltextLoading;
+  const isLoading = vaultMode ? vaultQuery.pending || (composing && Boolean(text)) : exactMode ? exact.isLoading : fulltextLoading;
+  const history = vaultMode ? vaultHistory : searchHistory;
+  const queryError = vaultMode && text && !composing ? vaultQuery.result?.error || vault?.error : undefined;
 
   // 打开时聚焦并选中输入框
   useEffect(() => {
     if (isOpen) {
       inputRef.current?.focus();
       inputRef.current?.select();
+    } else {
+      composingRef.current = false;
+      setComposing(false);
     }
   }, [isOpen]);
 
@@ -89,47 +120,69 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
     () => exactItems.flatMap((item) => item.lines.map((line) => ({ item, line }))),
     [exactItems]
   );
-  const optionCount = exactMode ? exactEntries.length : flatHits.length;
+  const vaultHits = vaultQuery.result?.hits;
+  const optionCount = vaultMode ? vaultHits?.length ?? 0 : exactMode ? exactEntries.length : flatHits.length;
+  const selected = Math.min(selectedIndex, Math.max(0, optionCount - 1));
+
+  useEffect(() => {
+    if (!vaultMode) setSelectedIndex(0);
+  }, [flatHits, exactEntries, vaultMode]);
 
   useEffect(() => {
     setSelectedIndex(0);
-  }, [flatHits, exactEntries]);
+  }, [isOpen, mode, query]);
 
   // 选中项滚动到可见区域
   useEffect(() => {
     resultsRef.current
       ?.querySelector('[aria-selected="true"]')
       ?.scrollIntoView({ block: 'nearest' });
-  }, [selectedIndex, flatHits, exactEntries]);
+  }, [selected, flatHits, exactEntries, vaultHits]);
+
+  const remember = useCallback(() => {
+    if (!text) return;
+    const update = (previous: string[]) => [text, ...previous.filter((term) => term !== text)].slice(0, HISTORY_LIMIT);
+    if (vaultMode) setVaultHistory(update);
+    else setSearchHistory(update);
+  }, [text, vaultMode]);
 
   const open = useCallback(
     (id: string, location?: SourceLocation) => {
-      const term = query.trim();
-      setSearchHistory((prev) => [term, ...prev.filter((t) => t !== term)].slice(0, HISTORY_LIMIT));
+      remember();
       onOpenItem(id, location);
       onClose();
     },
-    [query, onOpenItem, onClose]
+    [remember, onOpenItem, onClose]
   );
   const openHit = useCallback((hit: SearchHit) => open(hit.id), [open]);
   const openEntry = useCallback((entry: ExactEntry) => open(entry.item.id, entry.line.location), [open]);
+  const openVaultHit = useCallback((hit: VaultSearchHit) => {
+    if (!vault) return;
+    remember();
+    vault.open(hit.key ?? hit.path, hit.location);
+    onClose();
+  }, [vault, remember, onClose]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault();
-        setSelectedIndex((prev) => Math.min(prev + 1, optionCount - 1));
+        if (optionCount > 0) setSelectedIndex(Math.min(selected + 1, optionCount - 1));
         break;
       case 'ArrowUp':
         e.preventDefault();
-        setSelectedIndex((prev) => Math.max(prev - 1, 0));
+        setSelectedIndex(Math.max(selected - 1, 0));
         break;
       case 'Enter':
         e.preventDefault();
-        if (exactMode) {
-          if (exactEntries[selectedIndex]) openEntry(exactEntries[selectedIndex]);
-        } else if (flatHits[selectedIndex]) {
-          openHit(flatHits[selectedIndex]);
+        if (vaultMode) {
+          const hit = vaultHits?.[selected];
+          if (hit && !queryError) openVaultHit(hit);
+        } else if (exactMode) {
+          if (exactEntries[selected]) openEntry(exactEntries[selected]);
+        } else if (flatHits[selected]) {
+          openHit(flatHits[selected]);
         }
         break;
       case 'Escape':
@@ -150,10 +203,11 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
   if (!isOpen) return null;
 
   const renderResults = () => {
-    if (exactMode && exact.error) {
+    const searchError = queryError || (exactMode ? exact.error : undefined);
+    if (searchError) {
       return (
         <div className={styles.searchError} role="alert">
-          {exact.error}
+          {searchError}
         </div>
       );
     }
@@ -167,18 +221,21 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
       );
     }
 
-    if (!query.trim()) {
+    if (!text) {
       return (
         <div className={styles.searchEmpty}>
-          {searchHistory.length > 0 ? (
+          {history.length > 0 ? (
             <>
               <div className={styles.sectionTitle}>
                 <Clock size={14} />
                 <span>最近搜索</span>
               </div>
               <div className={styles.historyList}>
-                {searchHistory.map((term) => (
-                  <button key={term} type="button" className={styles.historyItem} onClick={() => setQuery(term)}>
+                {history.map((term) => (
+                  <button key={term} type="button" className={styles.historyItem} onClick={() => {
+                    setQuery(term);
+                    inputRef.current?.focus();
+                  }}>
                     <Clock size={14} />
                     <span>{term}</span>
                   </button>
@@ -190,13 +247,16 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
               <Search size={32} />
               <p>输入关键词开始搜索</p>
               <span className={styles.hintText}>
-                {exactMode ? '在全部条目正文中逐行查找，可区分大小写、全词或使用正则' : '同时搜索写作文档与知识库条目'}
+                {vaultMode ? '查询原目录文件的标签、属性和正文'
+                  : exactMode ? '在全部条目正文中逐行查找，可区分大小写、全词或使用正则' : '同时搜索写作文档与知识库条目'}
               </span>
             </div>
           )}
         </div>
       );
     }
+
+    if (vaultMode && !vault) return <p className={styles.truncatedHint}>打开原目录知识库后即可查询文件</p>;
 
     if (optionCount === 0) {
       return (
@@ -205,13 +265,18 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
             <Search size={32} />
             <p>未找到匹配结果</p>
             <span className={styles.hintText}>
-              {typeFilter.length > 0 ? '尝试清除类型筛选' : '尝试使用其他关键词'}
+              {!vaultMode && typeFilter.length > 0 ? '尝试清除类型筛选' : '尝试使用其他关键词'}
             </span>
           </div>
         </div>
       );
     }
 
+    if (vaultMode && vault && vaultQuery.result) return <VaultQueryResults result={vaultQuery.result} collapsed={display.collapsed}
+      describe={vault.describe} selected={selected} select={setSelectedIndex} open={openVaultHit} showMore={() => {
+        vaultQuery.showMore();
+        inputRef.current?.focus();
+      }} />;
     if (exactMode) return renderExactResults();
 
     let offset = 0;
@@ -229,13 +294,14 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
               {group.hits.map((hit, i) => {
                 const index = start + i;
                 const Icon = ITEM_TYPE_ICONS[hit.type];
-                const selected = index === selectedIndex;
+                const focused = index === selected;
                 return (
                   <div
                     key={hit.id}
                     role="option"
-                    aria-selected={selected}
-                    className={`${styles.resultItem} ${selected ? styles.resultItemSelected : ''}`}
+                    data-page-preview-item={hit.id}
+                    aria-selected={focused}
+                    className={`${styles.resultItem} ${focused ? styles.resultItemSelected : ''}`}
                     onClick={() => openHit(hit)}
                     onMouseEnter={() => setSelectedIndex(index)}
                   >
@@ -276,13 +342,14 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
               </div>
               {item.lines.map((line) => {
                 const entryIndex = index++;
-                const selected = entryIndex === selectedIndex;
+                const focused = entryIndex === selected;
                 return (
                   <div
                     key={line.lineNumber}
                     role="option"
-                    aria-selected={selected}
-                    className={`${styles.lineHit} ${selected ? styles.resultItemSelected : ''}`}
+                    data-page-preview-item={item.id}
+                    aria-selected={focused}
+                    className={`${styles.lineHit} ${focused ? styles.resultItemSelected : ''}`}
                     onClick={() => openEntry({ item, line })}
                     onMouseEnter={() => setSelectedIndex(entryIndex)}
                   >
@@ -313,10 +380,19 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
               ref={inputRef}
               type="text"
               className={styles.searchInput}
-              placeholder={exactMode ? '在条目正文中精确查找...' : '搜索写作文档与知识库...'}
+              placeholder={vaultMode ? '查询文本、标签或属性' : exactMode ? '在条目正文中精确查找...' : '搜索写作文档与知识库...'}
               aria-label="搜索"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onCompositionStart={() => {
+                composingRef.current = true;
+                setComposing(true);
+              }}
+              onCompositionEnd={(e) => {
+                composingRef.current = false;
+                setQuery(e.currentTarget.value);
+                setComposing(false);
+              }}
               onKeyDown={handleKeyDown}
             />
             {query && (
@@ -324,19 +400,21 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
                 <X size={14} />
               </button>
             )}
-            <button
+            {vaultMode && text && onBookmarkQuery && <button type="button" className={styles.filterBtn}
+              aria-label="收藏本次知识库查询" onClick={() => onBookmarkQuery(text, display)}><BookmarkPlus size={16} /></button>}
+            {!vaultMode && <button
               type="button"
               className={`${styles.filterBtn} ${showFilters || typeFilter.length > 0 ? styles.filterBtnActive : ''}`}
               onClick={() => setShowFilters(!showFilters)}
               title="按类型筛选"
             >
               <Filter size={16} />
-            </button>
+            </button>}
           </div>
 
           <div className={styles.modeBar}>
             <div className={styles.modeTabs} role="tablist" aria-label="搜索模式">
-              {(['fulltext', 'exact'] as const).map((value) => (
+              {SEARCH_MODES.map(({ value, title }) => (
                 <button
                   key={value}
                   type="button"
@@ -348,7 +426,7 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
                     inputRef.current?.focus();
                   }}
                 >
-                  {value === 'fulltext' ? '全文' : '精确'}
+                  {title}
                 </button>
               ))}
             </div>
@@ -371,6 +449,9 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
               ))}
           </div>
 
+          {vaultMode && <><VaultQueryHelp />
+            {text && <BookmarkSearchControls className={styles.queryHelp} display={display} update={(next) => { setDisplay(next); setSelectedIndex(0); }} />}
+          </>}
           <div className={styles.keyboardHints}>
             <span className={styles.hint}>
               <ArrowUp size={12} />
@@ -386,7 +467,7 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
           </div>
         </div>
 
-        {showFilters && (
+        {!vaultMode && showFilters && (
           <div className={styles.searchFilters}>
             <div className={styles.filterSection}>
               <label className={styles.filterLabel}>类型</label>
@@ -418,15 +499,19 @@ const SearchPanel: React.FC<SearchPanelProps> = ({ isOpen, onClose, onOpenItem }
           </div>
         )}
 
+        {vaultMode && vault?.progress && (vault.progress.completed < vault.progress.total
+          || vault.progress.unreadable > 0 || !vault.progress.persistent) && (
+          <div className={styles.queryStatus} role="status">
+            <span>已索引 {vault.progress.completed} / {vault.progress.total}</span>
+            {vault.progress.unreadable > 0 && <span>{vault.progress.unreadable} 个文件无法读取</span>}
+            {!vault.progress.persistent && <span>索引暂未持久化</span>}
+          </div>
+        )}
+
         <div className={styles.searchResults} ref={resultsRef}>
           {renderResults()}
         </div>
 
-        <div className={styles.searchFooter}>
-          <span className={styles.footerHint}>
-            提示: 使用 <kbd>Cmd+P</kbd> 快速打开搜索
-          </span>
-        </div>
       </div>
     </div>
   );

@@ -13,7 +13,7 @@ import {
   openEpub,
   splitEpubTarget,
   type EpubTocEntry,
-} from '../../lib/reading/epub';
+} from '@code-reader/reading-formats/epub';
 import { readBinaryFile } from './system';
 
 /** 章节渲染后的滚动目标：章节内元素或章节内比例 */

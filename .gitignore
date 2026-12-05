@@ -9,6 +9,7 @@ build/
 packages/desktop/.app-stage/
 # 插件作者工具的打包产物（见 packages/desktop/scripts/plugin-tools.ts）
 packages/desktop/scripts/.plugin-tools.mjs
+packages/desktop/scripts/.plugin-tools-*.mjs
 packages/desktop/release/
 
 # 构建时从 node_modules 复制的 OCR 资源（见 packages/desktop/scripts/ocr-assets.ts）
@@ -52,3 +53,6 @@ coverage/
 packages/desktop/.smoke-userdata/
 # 本地 CDP 端到端验证的临时脚本与数据
 packages/desktop/.e2e/
+
+
+agents.md

@@ -19,12 +19,14 @@ import {
   saveEditorTabsState,
   selectActiveDocId,
   type EditorTabsAction,
+  type EditorTabsLayout,
   type PaneIndex,
   type PaneView,
   type TabGroup,
 } from '../lib/editor-tabs';
 import { PLACEHOLDERS, type Document, type DocumentListItem } from '../lib/documents';
 import { displayTitle } from '../lib/links';
+import { shortcutSettings } from '../services/shortcutSettings';
 
 export interface UseEditorTabsOptions {
   /** 文档列表（标签标题来源，也用于发现被删除的文档） */
@@ -66,6 +68,7 @@ export interface EditorTabsController {
   setPaneView: (pane: PaneIndex, view: PaneView) => void;
   toggleSplit: () => void;
   reopenClosedTab: () => void;
+  restoreLayout: (layout: EditorTabsLayout) => void;
 }
 
 export function useEditorTabs({
@@ -197,26 +200,28 @@ export function useEditorTabs({
     dispatch({ type: 'reopen' });
   }, []);
 
-  // 快捷键：⌘W 关闭、⌘⇧T 重新打开、⌃Tab / ⌃⇧Tab 切换、⌘\ 分栏
+  const restoreLayout = useCallback((layout: EditorTabsLayout) => {
+    dispatch({ type: 'restoreLayout', layout });
+  }, []);
+
+  // 仅在写作标签页可用时处理对应命令。
   useEffect(() => {
     if (!shortcutsEnabled) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return;
-      const key = e.key.toLowerCase();
-      if (e.ctrlKey && key === 'tab') {
+      const previous = shortcutSettings.matches('previousTab', e);
+      if (previous || shortcutSettings.matches('nextTab', e)) {
         e.preventDefault();
-        dispatch({ type: 'cycle', offset: e.shiftKey ? -1 : 1 });
+        dispatch({ type: 'cycle', offset: previous ? -1 : 1 });
         return;
       }
-      if (!(e.metaKey || e.ctrlKey)) return;
       // 没有打开的标签时不拦截 ⌘W，保留关闭窗口的默认行为
-      if (key === 'w' && !e.shiftKey && activeDocId) {
+      if (activeDocId && shortcutSettings.matches('closeTab', e)) {
         e.preventDefault();
         void closeTab(state.focusedPane, activeDocId);
-      } else if (key === 't' && e.shiftKey) {
+      } else if (shortcutSettings.matches('reopenTab', e)) {
         e.preventDefault();
         reopenClosedTab();
-      } else if (key === '\\') {
+      } else if (shortcutSettings.matches('splitEditor', e)) {
         e.preventDefault();
         toggleSplit();
       }
@@ -241,5 +246,6 @@ export function useEditorTabs({
     setPaneView,
     toggleSplit,
     reopenClosedTab,
+    restoreLayout,
   };
 }

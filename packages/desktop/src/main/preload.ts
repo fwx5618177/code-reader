@@ -1,4 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { MarketPackageSelection } from './plugins/market';
+import type { PluginPackageSource } from './plugins/ipc-handlers';
+import { browserClipperChannels } from '../shared/browser-clipper';
+import type { SiteAccessPassword, SiteHostCredentials, SiteHostTarget, SiteHostingAccountChange, SiteRouteMode, WebsiteNoteSource } from '../shared/site-host-target';
 
 // 定义有效的 IPC 通道
 const validChannels = [
@@ -12,7 +16,9 @@ const validChannels = [
   // 文件系统操作
   'read-file',
   'read-binary-file',
+  'read-plugin-reader-text',
   'write-file',
+  'write-app-settings',
   'write-binary-file',
   'get-file-info',
   'create-directory',
@@ -147,9 +153,15 @@ const validChannels = [
   'workspace:list',
   'workspace:getCurrent',
   'workspace:create',
+  'workspace:openFolder',
+  'workspace:listObsidianProfiles',
+  'workspace:readObsidianDailyNotes',
+  'workspace:readObsidianBookmarks',
+  'workspace:readObsidianDesktopSettings',
   'workspace:update',
   'workspace:remove',
   'workspace:switch',
+  'workspace:indexAttachment',
 
   // 备份与恢复
   'backup:list',
@@ -163,6 +175,7 @@ const validChannels = [
 
   // 批量导入导出
   'transfer:pickImportSource',
+  'transfer:selectObsidianImportProfile',
   'transfer:copyAttachment',
   'transfer:writeAttachment',
   'transfer:finishImport',
@@ -170,15 +183,46 @@ const validChannels = [
   'transfer:writeExportFile',
   'transfer:copyExportFile',
   'transfer:finishExport',
+  'transfer:inspectWebsiteAttachments',
+  'transfer:beginWebsiteExport',
+  'transfer:writeWebsiteFile',
+  'transfer:copyWebsiteAttachment',
+  'transfer:finishWebsiteExport',
+  'transfer:beginHostedWebsite',
+  'transfer:finishHostedWebsite',
+  'transfer:unpublishHostedWebsite',
+  'transfer:getHostedWebsiteAccess',
+  'transfer:addHostedWebsitePassword',
+  'transfer:removeHostedWebsitePassword',
+  'transfer:makeHostedWebsitePublic',
+  'transfer:getHostedWebsitePublishers',
+  'transfer:addHostedWebsitePublisher',
+  'transfer:removeHostedWebsitePublisher',
+  'transfer:getHostedWebsiteRevision',
+  'transfer:getHostedWebsiteAccountSites',
+  'transfer:getHostedWebsiteAccounts',
+  'transfer:changeHostedWebsiteAccount',
+
+  'paper:readBibliography',
+  'paper:chooseBibliography',
+  'paper:exportPdf',
 
   // 多设备同步
   'sync:getStatus',
   'sync:chooseFolder',
   'sync:connect',
+  'sync:connectNetwork',
+  'sync:requestHub',
+  'sync:preferenceCredentials',
   'sync:providePassphrase',
   'sync:disconnect',
   'sync:update',
   'sync:runNow',
+  'sync:listHistory',
+  'sync:previewHistory',
+  'sync:restoreHistory',
+  'sync:readPrivateBookmarks',
+  'sync:savePrivateBookmarks',
 
 ];
 
@@ -253,6 +297,16 @@ contextBridge.exposeInMainWorld('electron', {
 
   // 平台信息
   platform: process.platform,
+
+  browserClipper: {
+    status: () => ipcRenderer.invoke(browserClipperChannels.status),
+    setEnabled: (enabled: boolean) => ipcRenderer.invoke(browserClipperChannels.setEnabled, enabled),
+    resetPairing: () => ipcRenderer.invoke(browserClipperChannels.resetPairing),
+    list: () => ipcRenderer.invoke(browserClipperChannels.list),
+    read: (id: string) => ipcRenderer.invoke(browserClipperChannels.read, id),
+    remove: (id: string, receipt: string) => ipcRenderer.invoke(browserClipperChannels.remove, id, receipt),
+    onChanged: (callback: () => void) => subscribe(browserClipperChannels.changed, callback),
+  },
 
   // 窗口控制便捷方法
   window: {
@@ -394,6 +448,7 @@ contextBridge.exposeInMainWorld('electron', {
   // 网页剪藏：由主进程抓取 HTML、下载正文图片
   web: {
     fetchHtml: (url: string) => ipcRenderer.invoke('web:fetchHtml', url),
+    fetchMapResource: (url: string) => ipcRenderer.invoke('web:fetchMapResource', url),
     downloadImages: (urls: string[], directory: string) =>
       ipcRenderer.invoke('web:downloadImages', urls, directory),
   },
@@ -412,15 +467,17 @@ contextBridge.exposeInMainWorld('electron', {
   // 插件：插件目录由主进程管理，渲染进程只拿到 manifest 与入口代码文本
   plugins: {
     list: () => ipcRenderer.invoke('plugins:list'),
-    readEntry: (id: string, main: string) => ipcRenderer.invoke('plugins:readEntry', id, main),
+    readEntry: (id: string, main: string, source: PluginPackageSource, revision?: string) =>
+      ipcRenderer.invoke('plugins:readEntry', id, main, source, revision),
     openDirectory: () => ipcRenderer.invoke('plugins:openDirectory'),
-    uninstall: (id: string) => ipcRenderer.invoke('plugins:uninstall', id),
+    uninstall: (id: string, source: PluginPackageSource) => ipcRenderer.invoke('plugins:uninstall', id, source),
     getTrust: () => ipcRenderer.invoke('plugins:getTrust'),
     setPolicy: (policy: string) => ipcRenderer.invoke('plugins:setPolicy', policy),
     addTrustedKey: (name: string, publicKey: string) => ipcRenderer.invoke('plugins:addTrustedKey', name, publicKey),
     removeTrustedKey: (keyId: string) => ipcRenderer.invoke('plugins:removeTrustedKey', keyId),
-    marketList: () => ipcRenderer.invoke('plugins:marketList'),
-    marketInstall: (registry: string, id: string) => ipcRenderer.invoke('plugins:marketInstall', registry, id),
+    marketList: (scope?: 'catalog') => ipcRenderer.invoke('plugins:marketList', scope),
+    marketInstall: (registry: string, id: string, selection: MarketPackageSelection) =>
+      ipcRenderer.invoke('plugins:marketInstall', registry, id, selection),
     marketAddRegistry: (url: string) => ipcRenderer.invoke('plugins:marketAddRegistry', url),
     marketRemoveRegistry: (url: string) => ipcRenderer.invoke('plugins:marketRemoveRegistry', url),
   },
@@ -430,11 +487,13 @@ contextBridge.exposeInMainWorld('electron', {
     listLanguages: () => ipcRenderer.invoke('ocr:listLanguages'),
     importLanguage: () => ipcRenderer.invoke('ocr:importLanguage'),
     removeLanguage: (code: string) => ipcRenderer.invoke('ocr:removeLanguage', code),
-    readResults: (itemId: string) => ipcRenderer.invoke('ocr:readResults', itemId),
-    writePageResult: (itemId: string, page: number, data: string) =>
-      ipcRenderer.invoke('ocr:writePageResult', itemId, page, data),
-    writeIndexedText: (itemId: string, text: string) => ipcRenderer.invoke('ocr:writeIndexedText', itemId, text),
-    writeScanResult: (itemId: string, data: string) => ipcRenderer.invoke('ocr:writeScanResult', itemId, data),
+    readResults: (itemId: string, contentHash?: string) => ipcRenderer.invoke('ocr:readResults', itemId, contentHash),
+    writePageResult: (itemId: string, page: number, data: string, contentHash?: string) =>
+      ipcRenderer.invoke('ocr:writePageResult', itemId, page, data, contentHash),
+    writeIndexedText: (itemId: string, text: string, contentHash?: string) =>
+      ipcRenderer.invoke('ocr:writeIndexedText', itemId, text, contentHash),
+    writeScanResult: (itemId: string, data: string, contentHash?: string) =>
+      ipcRenderer.invoke('ocr:writeScanResult', itemId, data, contentHash),
     removeResults: (itemId: string) => ipcRenderer.invoke('ocr:removeResults', itemId),
   },
 
@@ -460,9 +519,18 @@ contextBridge.exposeInMainWorld('electron', {
     list: () => ipcRenderer.invoke('workspace:list'),
     getCurrent: () => ipcRenderer.invoke('workspace:getCurrent'),
     create: (input: unknown) => ipcRenderer.invoke('workspace:create', input),
+    openFolder: () => ipcRenderer.invoke('workspace:openFolder'),
+    listObsidianProfiles: (id: string) => ipcRenderer.invoke('workspace:listObsidianProfiles', id),
+    readObsidianDailyNotes: (id: string, profile?: string) => ipcRenderer.invoke('workspace:readObsidianDailyNotes', id, profile),
+    readObsidianBookmarks: (id: string, profile?: string) => ipcRenderer.invoke('workspace:readObsidianBookmarks', id, profile),
+    readObsidianDesktopSettings: (id: string, profile?: string) => ipcRenderer.invoke('workspace:readObsidianDesktopSettings', id, profile),
     update: (id: string, input: unknown) => ipcRenderer.invoke('workspace:update', id, input),
     remove: (id: string) => ipcRenderer.invoke('workspace:remove', id),
     switchTo: (id: string) => ipcRenderer.invoke('workspace:switch', id),
+    onFilesChanged: (callback: (itemIds: string[]) => void) => subscribe('workspace:filesChanged', callback),
+    indexAttachment: (id: string, revision: string, text: string, replacePdfText?: boolean) =>
+      ipcRenderer.invoke('workspace:indexAttachment', id, revision, text, replacePdfText),
+    onAttachmentIndexed: (callback: (id: string) => void) => subscribe('workspace:attachmentIndexed', callback),
   },
 
   // 备份与恢复（当前知识库）：恢复前由主进程弹出确认框，恢复后主进程重新加载所有窗口
@@ -478,9 +546,16 @@ contextBridge.exposeInMainWorld('electron', {
   },
 
   // 批量导入导出：主进程负责选择来源 / 目标与文件读写，格式解析与写入知识库在渲染进程
+  paper: {
+    readBibliography: (documentId: string, sources: readonly string[]) => ipcRenderer.invoke('paper:readBibliography', documentId, sources),
+    chooseBibliography: () => ipcRenderer.invoke('paper:chooseBibliography'),
+    exportPdf: (input: import('../shared/paper').PaperPdfRequest) => ipcRenderer.invoke('paper:exportPdf', input),
+  },
   transfer: {
     pickImportSource: (kind: string) => ipcRenderer.invoke('transfer:pickImportSource', kind),
-    copyAttachment: (sourceId: string, path: string) => ipcRenderer.invoke('transfer:copyAttachment', sourceId, path),
+    selectObsidianImportProfile: (id: string, profile?: string) => ipcRenderer.invoke('transfer:selectObsidianImportProfile', id, profile),
+    copyAttachment: (sourceId: string, path: string, expectedWorkspaceId?: string) =>
+      ipcRenderer.invoke('transfer:copyAttachment', sourceId, path, expectedWorkspaceId),
     writeAttachment: (fileName: string, base64: string) =>
       ipcRenderer.invoke('transfer:writeAttachment', fileName, base64),
     finishImport: (sourceId: string) => ipcRenderer.invoke('transfer:finishImport', sourceId),
@@ -490,17 +565,54 @@ contextBridge.exposeInMainWorld('electron', {
     copyExportFile: (exportId: string, path: string, source: string) =>
       ipcRenderer.invoke('transfer:copyExportFile', exportId, path, source),
     finishExport: (exportId: string) => ipcRenderer.invoke('transfer:finishExport', exportId),
+    inspectWebsiteAttachments: (workspaceId: string, assets: { itemId: string; path: string }[]) =>
+      ipcRenderer.invoke('transfer:inspectWebsiteAttachments', workspaceId, assets),
+    beginWebsiteExport: (workspaceId: string) => ipcRenderer.invoke('transfer:beginWebsiteExport', workspaceId),
+    writeWebsiteFile: (jobId: string, path: string, text: string) =>
+      ipcRenderer.invoke('transfer:writeWebsiteFile', jobId, path, text),
+    copyWebsiteAttachment: (jobId: string, path: string, itemId: string, expectedRevision: string) =>
+      ipcRenderer.invoke('transfer:copyWebsiteAttachment', jobId, path, itemId, expectedRevision),
+    finishWebsiteExport: (jobId: string, commit: boolean) => ipcRenderer.invoke('transfer:finishWebsiteExport', jobId, commit),
+    beginHostedWebsite: (workspaceId: string, target: SiteHostTarget, notes: WebsiteNoteSource[], initialPassword?: SiteAccessPassword,
+                         expectedRevisionId?: string | null, routeMode?: SiteRouteMode) =>
+      ipcRenderer.invoke('transfer:beginHostedWebsite', workspaceId, target, notes, initialPassword, expectedRevisionId, routeMode),
+    finishHostedWebsite: (jobId: string, commit: boolean) => ipcRenderer.invoke('transfer:finishHostedWebsite', jobId, commit),
+    unpublishHostedWebsite: (target: SiteHostTarget) => ipcRenderer.invoke('transfer:unpublishHostedWebsite', target),
+    getHostedWebsiteAccess: (target: SiteHostTarget) => ipcRenderer.invoke('transfer:getHostedWebsiteAccess', target),
+    addHostedWebsitePassword: (target: SiteHostTarget, credential: SiteAccessPassword) =>
+      ipcRenderer.invoke('transfer:addHostedWebsitePassword', target, credential),
+    removeHostedWebsitePassword: (target: SiteHostTarget, passwordId: string) =>
+      ipcRenderer.invoke('transfer:removeHostedWebsitePassword', target, passwordId),
+    makeHostedWebsitePublic: (target: SiteHostTarget) => ipcRenderer.invoke('transfer:makeHostedWebsitePublic', target),
+    getHostedWebsitePublishers: (target: SiteHostTarget) => ipcRenderer.invoke('transfer:getHostedWebsitePublishers', target),
+    addHostedWebsitePublisher: (target: SiteHostTarget, name: string) => ipcRenderer.invoke('transfer:addHostedWebsitePublisher', target, name),
+    removeHostedWebsitePublisher: (target: SiteHostTarget, id: string) => ipcRenderer.invoke('transfer:removeHostedWebsitePublisher', target, id),
+    getHostedWebsiteRevision: (target: SiteHostTarget) => ipcRenderer.invoke('transfer:getHostedWebsiteRevision', target),
+    getHostedWebsiteAccountSites: (credentials: SiteHostCredentials) => ipcRenderer.invoke('transfer:getHostedWebsiteAccountSites', credentials),
+    getHostedWebsiteAccounts: (credentials: SiteHostCredentials) => ipcRenderer.invoke('transfer:getHostedWebsiteAccounts', credentials),
+    changeHostedWebsiteAccount: (credentials: SiteHostCredentials, input: SiteHostingAccountChange) =>
+      ipcRenderer.invoke('transfer:changeHostedWebsiteAccount', credentials, input),
   },
 
-  // 多设备同步：经用户选择的共享文件夹交换变更集；应用了远端修改后推送 sync:applied（被修改的条目 ID）
+  // 多设备同步：经共享文件夹或加密中继交换变更集。
   sync: {
     getStatus: () => ipcRenderer.invoke('sync:getStatus'),
     chooseFolder: () => ipcRenderer.invoke('sync:chooseFolder'),
     connect: (input: unknown) => ipcRenderer.invoke('sync:connect', input),
+    connectNetwork: (input: unknown) => ipcRenderer.invoke('sync:connectNetwork', input),
+    requestHub: (endpoint: string, command: unknown) => ipcRenderer.invoke('sync:requestHub', endpoint, command),
+    preferenceCredentials: (action: string, binding?: unknown, secret?: unknown) =>
+      ipcRenderer.invoke('sync:preferenceCredentials', action, binding, secret),
     providePassphrase: (passphrase: string) => ipcRenderer.invoke('sync:providePassphrase', passphrase),
     disconnect: () => ipcRenderer.invoke('sync:disconnect'),
     update: (input: unknown) => ipcRenderer.invoke('sync:update', input),
     runNow: () => ipcRenderer.invoke('sync:runNow'),
+    listHistory: (query: unknown) => ipcRenderer.invoke('sync:listHistory', query),
+    previewHistory: (id: string) => ipcRenderer.invoke('sync:previewHistory', id),
+    restoreHistory: (ticket: unknown) => ipcRenderer.invoke('sync:restoreHistory', ticket),
+    readPrivateBookmarks: (scope: string) => ipcRenderer.invoke('sync:readPrivateBookmarks', scope),
+    savePrivateBookmarks: (scope: string, binding: unknown, revision: string | null, payload: string) =>
+      ipcRenderer.invoke('sync:savePrivateBookmarks', scope, binding, revision, payload),
     onApplied: (callback: (itemIds: string[]) => void) => subscribe('sync:applied', callback),
   },
 
@@ -508,7 +620,10 @@ contextBridge.exposeInMainWorld('electron', {
   lifecycle: {
     onFlushRequest: (handler: () => Promise<void>) =>
       subscribe<string>('app:flush-request', (requestId) => {
-        void handler().finally(() => ipcRenderer.send('app:flush-ack', requestId));
+        void handler().then(
+          () => ipcRenderer.send('app:flush-ack', requestId),
+          (error: unknown) => ipcRenderer.send('app:flush-ack', requestId, error instanceof Error ? error.message : String(error))
+        );
       }),
   },
 });

@@ -21,6 +21,7 @@ export const PANELS = {
 } as const satisfies Record<string, PanelSizeSpec>;
 
 export const PANEL_SIZES_STORAGE_KEY = 'panel-sizes';
+export const panelSizesRestored = 'code-reader:panel-sizes-restored';
 
 /** 限制在上下限内；非有限数回到默认值 */
 export function clampPanelSize(size: number, spec: PanelSizeSpec): number {
@@ -44,4 +45,21 @@ export function loadPanelSize(spec: PanelSizeSpec, storage: Storage = localStora
 
 export function savePanelSize(id: string, size: number, storage: Storage = localStorage): void {
   storage.setItem(PANEL_SIZES_STORAGE_KEY, JSON.stringify({ ...readPanelSizes(storage), [id]: size }));
+}
+
+export function normalizePanelSizes(value: unknown): Record<string, number> {
+  const source = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  return Object.fromEntries(Object.values(PANELS).map((spec) => {
+    const size = source[spec.id];
+    return [spec.id, typeof size === 'number' ? clampPanelSize(size, spec) : spec.defaultSize];
+  }));
+}
+
+export function capturePanelSizes(storage: Storage = localStorage): Record<string, number> {
+  return normalizePanelSizes(readPanelSizes(storage));
+}
+
+export function restorePanelSizes(sizes: Record<string, number>, storage: Storage = localStorage): void {
+  storage.setItem(PANEL_SIZES_STORAGE_KEY, JSON.stringify({ ...readPanelSizes(storage), ...normalizePanelSizes(sizes) }));
+  window.dispatchEvent(new Event(panelSizesRestored));
 }

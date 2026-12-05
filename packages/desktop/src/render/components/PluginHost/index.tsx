@@ -3,20 +3,22 @@
 // - 应用启动时初始化插件服务（唯一初始化入口）
 // - 向 EditorBridge 注册界面管理器：插件的消息、输入框、选择列表、确认框
 // - 渲染授权对话框（启用插件 / 插件新增权限时）
-// - ⌘⇧P / Ctrl+Shift+P 命令面板，执行插件命令
+// - ⌘⇧P / Ctrl+Shift+P 命令面板，执行应用和插件命令
 // - 插件快捷键（manifest.contributes.keybindings，冲突的绑定不生效）
 // ================================
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import InputDialog, { ConfirmDialog } from '../InputDialog';
 import PermissionDialog from '../PermissionDialog';
-import CommandPalette from './CommandPalette';
+import CommandPalette, { type PaletteItem } from './CommandPalette';
 import { getEditorBridge } from '../../lib/plugins/editor-bridge';
-import { matchesKeyboardEvent } from '../../lib/plugins/keybindings';
-import { pluginService, type ContributedCommand } from '../../services/pluginService';
+import { matchesKeyboardEvent, shouldIgnoreShortcut } from '../../lib/plugins/keybindings';
+import { pluginService } from '../../services/pluginService';
+import { shortcutSettings } from '../../services/shortcutSettings';
 import styles from './PluginHost.module.scss';
 
 type ToastType = 'info' | 'warning' | 'error';
+type PaletteCommand = PaletteItem & { run(): void };
 
 interface Toast {
   id: number;
@@ -26,7 +28,7 @@ interface Toast {
 
 /** 同一时间只显示一个对话框 */
 type HostDialog =
-  | { kind: 'commands'; commands: ContributedCommand[] }
+  | { kind: 'commands'; commands: PaletteCommand[] }
   | { kind: 'pick'; items: string[]; placeholder?: string; resolve: (value: string | undefined) => void }
   | {
       kind: 'input';
@@ -39,6 +41,7 @@ interface PluginHostContextValue {
   openCommandPalette: () => void;
   /** 执行插件命令（先把焦点交还活动编辑器，失败时提示） */
   runCommand: (pluginId: string, commandId: string, args?: unknown[]) => void;
+  registerAppCommand: (command: PaletteCommand) => () => void;
 }
 
 const PluginHostContext = createContext<PluginHostContextValue | null>(null);
@@ -49,16 +52,19 @@ export function usePluginHost(): PluginHostContextValue {
   return context;
 }
 
+export function useAppCommand(key: string, label: string, run: () => void, enabled: boolean): void {
+  const register = useContext(PluginHostContext)?.registerAppCommand;
+  useEffect(() => {
+    if (!enabled) return;
+    return register?.({ key, label, detail: '应用', run });
+  }, [register, key, label, run, enabled]);
+}
+
 const TOAST_DURATION = 4000;
 const MAX_TOASTS = 4;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function isCommandPaletteShortcut(e: KeyboardEvent): boolean {
-  // 用 e.code 判断：macOS 上按住 ⌘⇧ 时 e.key 的大小写不稳定
-  return (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.code === 'KeyP';
 }
 
 /** 焦点是否在写作编辑器内（Markdown 的 ProseMirror 或 LaTeX 源码的 CodeMirror） */
@@ -76,6 +82,7 @@ export const PluginHost: React.FC<{ children: React.ReactNode }> = ({ children }
   const dialogRef = useRef<HostDialog | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastId = useRef(0);
+  const appCommands = useRef(new Map<string, PaletteCommand>());
   /** 打开面板前的焦点元素，关闭后恢复 */
   const previousFocus = useRef<HTMLElement | null>(null);
 
@@ -101,9 +108,16 @@ export const PluginHost: React.FC<{ children: React.ReactNode }> = ({ children }
   }, []);
 
   const openCommandPalette = useCallback(() => {
-    if (dialogRef.current || pluginService.getSnapshot().permissionRequest) return;
-    setDialog({ kind: 'commands', commands: pluginService.getCommands() });
+    if (dialogRef.current || pluginService.getSnapshot().permissionRequest || document.querySelector('dialog[open]')) return;
+    setDialog({ kind: 'commands', commands: [...appCommands.current.values(), ...pluginService.getCommands().map((command) => ({
+      key: `${command.pluginId}.${command.commandId}`, label: command.title, detail: command.pluginName, shortcut: command.keybinding,
+      run: () => runCommand(command.pluginId, command.commandId),
+    }))] });
   }, [setDialog]);
+  const registerAppCommand = useCallback((command: PaletteCommand) => {
+    appCommands.current.set(command.key, command);
+    return () => { if (appCommands.current.get(command.key) === command) appCommands.current.delete(command.key); };
+  }, []);
 
   // 注册界面管理器并初始化插件服务（服务内部保证只初始化一次）
   useEffect(() => {
@@ -127,10 +141,10 @@ export const PluginHost: React.FC<{ children: React.ReactNode }> = ({ children }
     return () => registration.dispose();
   }, [setDialog, showToast]);
 
-  // 命令面板快捷键：捕获阶段处理，避免与 ⌘P（搜索）冲突
+  // 命令面板可在各编辑视图打开或关闭。
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isCommandPaletteShortcut(e)) return;
+      if (!shortcutSettings.matches('palette', e)) return;
       e.preventDefault();
       e.stopPropagation();
       if (dialogRef.current?.kind === 'commands') closeDialog();
@@ -146,7 +160,7 @@ export const PluginHost: React.FC<{ children: React.ReactNode }> = ({ children }
     const active = keybindings.filter((item) => !item.conflict);
     if (active.length === 0) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (dialogRef.current || pluginService.getSnapshot().permissionRequest) return;
+      if (shouldIgnoreShortcut(e) || dialogRef.current || pluginService.getSnapshot().permissionRequest || document.querySelector('dialog[open]')) return;
       const match = active.find((item) => matchesKeyboardEvent(item.parsed, e));
       if (!match || (match.binding.when === 'editorFocus' && !isEditorFocused())) return;
       e.preventDefault();
@@ -157,7 +171,7 @@ export const PluginHost: React.FC<{ children: React.ReactNode }> = ({ children }
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [keybindings]);
 
-  const contextValue = useMemo(() => ({ openCommandPalette, runCommand }), [openCommandPalette]);
+  const contextValue = useMemo(() => ({ openCommandPalette, runCommand, registerAppCommand }), [openCommandPalette, registerAppCommand]);
 
   const renderDialog = (): React.ReactNode => {
     if (!dialog) return null;
@@ -165,18 +179,13 @@ export const PluginHost: React.FC<{ children: React.ReactNode }> = ({ children }
       case 'commands':
         return (
           <CommandPalette
-            items={dialog.commands.map((command) => ({
-              key: `${command.pluginId}.${command.commandId}`,
-              label: command.title,
-              detail: command.pluginName,
-              shortcut: command.keybinding,
-            }))}
+            items={dialog.commands}
             placeholder="输入命令名称"
-            emptyText="还没有可用的插件命令，可在“设置 → 插件”中启用插件"
+            emptyText="没有可用命令"
             onSelect={(item) => {
-              const command = dialog.commands.find((entry) => `${entry.pluginId}.${entry.commandId}` === item.key);
+              const command = dialog.commands.find((entry) => entry.key === item.key);
               closeDialog();
-              if (command) runCommand(command.pluginId, command.commandId);
+              command?.run();
             }}
             onClose={closeDialog}
           />

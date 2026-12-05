@@ -3,7 +3,7 @@
 // ================================
 
 import { describe, expect, it } from 'vitest';
-import { ForceLayout } from '../force-layout';
+import { ForceLayout } from '@code-reader/vault-views/force-layout';
 import { perfBudget } from '@code-reader/test-support';
 
 /** 可复现的伪随机数（mulberry32） */

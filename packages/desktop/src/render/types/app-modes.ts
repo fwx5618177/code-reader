@@ -324,6 +324,7 @@ export const DEFAULT_APP_STATE: AppState = {
 
 export type AppAction =
   | { type: 'SET_MODE'; payload: AppMode }
+  | { type: 'RESTORE_LAYOUT_NAVIGATION'; payload: Pick<AppState, 'mode' | 'writingFeature' | 'sidebarPanels' | 'sidebarVisible'> }
   | { type: 'SET_WRITING_FEATURE'; payload: WritingFeature }
   | { type: 'SET_THEME'; payload: Partial<ThemeConfig> }
   | { type: 'SET_SIDEBAR_PANEL'; payload: SidebarPanel }
@@ -351,6 +352,8 @@ export type AppAction =
  */
 export function appReducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {
+    case 'RESTORE_LAYOUT_NAVIGATION':
+      return { ...state, ...action.payload };
     case 'SET_MODE': {
       const modeConfig = APP_MODE_CONFIGS[action.payload];
       return {

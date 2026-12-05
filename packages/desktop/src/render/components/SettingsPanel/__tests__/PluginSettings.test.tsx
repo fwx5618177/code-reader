@@ -4,7 +4,7 @@
 
 import React from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateManifest } from '../../../lib/plugins/manifest';
 import { resolveKeybindings } from '../../../lib/plugins/keybindings';
 import type { PluginEntry, PluginSnapshot } from '../../../services/pluginService';
@@ -18,6 +18,8 @@ const pluginService = vi.hoisted(() => ({
   reload: vi.fn(async () => undefined),
   refresh: vi.fn(async () => undefined),
   openDirectory: vi.fn(async () => undefined),
+  installFromMarket: vi.fn(async () => undefined),
+  uninstall: vi.fn(async () => undefined),
 }));
 vi.mock('../../../services/pluginService', () => ({ pluginService }));
 
@@ -87,11 +89,16 @@ function setSnapshot(configuration: PluginEntry['configuration']) {
   fake.snapshot = snapshot;
 }
 
+function setEntries(plugins: PluginEntry[]) {
+  fake.snapshot = { ...(fake.snapshot as PluginSnapshot), plugins } satisfies PluginSnapshot;
+}
+
 describe('PluginSettings 已安装插件', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setSnapshot({ speed: 400, format: 'iso', show: true });
   });
+  afterEach(() => { vi.unstubAllGlobals(); });
 
   it('显示等待激活状态、快捷键冲突、入口与生命周期', () => {
     render(<PluginSettings />);
@@ -134,5 +141,62 @@ describe('PluginSettings 已安装插件', () => {
     fireEvent.click(screen.getByRole('button', { name: '将 speed 恢复默认值' }));
     expect(pluginService.setConfiguration).toHaveBeenCalledWith('demo', 'speed', undefined);
     expect(screen.queryByRole('button', { name: '将 format 恢复默认值' })).toBeNull();
+  });
+
+  it('安装精选插件后定位到已安装卡片，启用仍由用户选择', async () => {
+    setEntries([]);
+    const original = {
+      id: 'demo',
+      name: '演示',
+      version: '1.0.0',
+      registry: 'code-reader://plugin-catalog',
+      registryName: 'Code Reader 精选',
+      sha256: '1'.repeat(64),
+      permissions: [],
+      installedVersion: null,
+      installedSource: null,
+      updateAvailable: false,
+    };
+    const marketList = vi.fn(async () => ({ registries: [], plugins: [original], errors: [] }));
+    vi.stubGlobal('electron', { plugins: { marketList } });
+    pluginService.installFromMarket.mockImplementationOnce(async () => {
+      setEntries([{ ...entry({}), source: 'catalog', enabled: false, status: 'disabled', signature: null }]);
+      return undefined;
+    });
+
+    render(<PluginSettings />);
+    fireEvent.click(screen.getByRole('tab', { name: '市场' }));
+    fireEvent.change(await screen.findByRole('searchbox', { name: '搜索插件' }), { target: { value: 'demo' } });
+    fireEvent.click(await screen.findByRole('button', { name: '安装' }));
+    expect(pluginService.installFromMarket).toHaveBeenCalledWith(original.registry, original.id, {
+      version: original.version, sha256: original.sha256,
+    });
+    expect(pluginService.setEnabled).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: '前往已安装' }));
+    expect(screen.getByRole('tab', { name: '已安装' }).getAttribute('aria-selected')).toBe('true');
+    const card = screen.getByRole('article', { name: '演示' });
+    expect(document.activeElement).toBe(card);
+    expect(within(card).getByText('精选目录')).toBeTruthy();
+    const toggle = within(card).getByRole('checkbox', { name: '启用 演示' }) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(pluginService.setEnabled).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+    expect(pluginService.setEnabled).toHaveBeenCalledOnce();
+    expect(pluginService.setEnabled).toHaveBeenCalledWith('demo', true);
+    fireEvent.click(screen.getByRole('tab', { name: '市场' }));
+    const search = await screen.findByRole('searchbox', { name: '搜索插件' }) as HTMLInputElement;
+    expect(search.value).toBe('demo');
+  });
+
+  it('精选插件可从已安装页卸载，并说明安装与数据将删除且可以重新安装', () => {
+    setEntries([{ ...entry({}), source: 'catalog', signature: null }]);
+    render(<PluginSettings />);
+    fireEvent.click(screen.getByRole('button', { name: '卸载' }));
+    expect(screen.getByRole('heading', { name: '卸载插件' })).toBeTruthy();
+    expect(screen.getByText(/保存的数据将被删除.*从插件市场重新安装/)).toBeTruthy();
+    expect(pluginService.uninstall).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '确定' }));
+    expect(pluginService.uninstall).toHaveBeenCalledOnce();
+    expect(pluginService.uninstall).toHaveBeenCalledWith('demo', 'catalog');
   });
 });

@@ -30,6 +30,11 @@
       "from": "assets/plugins",
       "to": "assets/plugins",
       "filter": ["**/*"]
+    },
+    {
+      "from": "assets/plugin-catalog",
+      "to": "assets/plugin-catalog",
+      "filter": ["**/*"]
     }
   ],
   "mac": {
@@ -38,11 +43,11 @@
     "target": [
       {
         "target": "dmg",
-        "arch": ["arm64"]
+        "arch": ["arm64", "x64"]
       },
       {
         "target": "zip",
-        "arch": ["arm64"]
+        "arch": ["arm64", "x64"]
       }
     ],
     "artifactName": "Code-Reader-${version}-mac-${arch}.${ext}",
@@ -80,17 +85,19 @@
     ]
   },
   "nsis": {
+    "artifactName": "Code-Reader-${version}-win-${arch}-setup.${ext}",
     "oneClick": false,
     "perMachine": false,
     "allowToChangeInstallationDirectory": true,
-    "installerIcon": "assets/icons/app-icon.png",
-    "uninstallerIcon": "assets/icons/app-icon.png",
-    "installerHeaderIcon": "assets/icons/app-icon.png",
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
     "shortcutName": "Code Reader"
   },
+  "portable": {
+    "artifactName": "Code-Reader-${version}-win-${arch}-portable.${ext}"
+  },
   "linux": {
+    "artifactName": "Code-Reader-${version}-linux-${arch}.${ext}",
     "icon": "assets/icons",
     "target": [
       {
@@ -102,10 +109,25 @@
         "arch": ["x64"]
       }
     ],
-    "category": "Development",
+    "category": "Office",
     "maintainer": "Code Reader Team",
-    "synopsis": "A powerful code reading and knowledge management tool",
+    "synopsis": "Personal knowledge base, writing workspace and reader",
     "description": "Code Reader is a personal knowledge base and writing app with Markdown and LaTeX support."
+  },
+  "deb": {
+    "depends": [
+      "libgtk-3-0",
+      "libnotify4",
+      "libnss3",
+      "libxss1",
+      "libxtst6",
+      "xdg-utils",
+      "libatspi2.0-0",
+      "libuuid1",
+      "libsecret-1-0",
+      "libgbm1",
+      "libasound2 | libasound2t64"
+    ]
   },
   "publish": {
     "provider": "github",

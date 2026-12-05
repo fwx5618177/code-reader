@@ -1,0 +1,16 @@
+{
+  "id": "code-reader-note-templates",
+  "name": "笔记模板",
+  "version": "1.0.0",
+  "description": "插入日记、会议纪要与阅读笔记模板。将 Markdown 选区保存为自定义模板，在其他笔记中重复使用。",
+  "author": "Code Reader",
+  "main": "main.js",
+  "permissions": ["editor:read", "editor:write", "ui:dialog", "ui:message", "storage"],
+  "activationEvents": ["onLanguage:markdown"],
+  "contributes": {
+    "commands": [
+      { "id": "insert-template", "title": "笔记模板：插入模板", "description": "在 Markdown 文档的光标处插入模板或替换所选内容" },
+      { "id": "save-template", "title": "笔记模板：将选区保存为模板", "description": "保留选区的 Markdown 格式并保存为自定义模板" }
+    ]
+  }
+}

@@ -20,7 +20,8 @@ import {
   type OcrPageResult,
 } from '../../lib/reading/ocr';
 import { createOcrSession, type OcrSession } from '../../lib/reading/ocr-engine';
-import { extractPageTexts, renderPageToCanvas } from '../../lib/reading/pdf';
+import { extractPageTexts } from '@code-reader/reading-formats/pdf-navigation';
+import { renderPageToCanvas } from '../../lib/reading/pdf';
 import { ocrLanguageService } from '../../services/ocrLanguageService';
 import { useLatestRef, type LoadedPdf } from './hooks';
 
@@ -45,6 +46,7 @@ export interface PdfOcrState {
 
 export interface UsePdfOcrOptions {
   itemId: string;
+  fileRevision?: string;
   /** 已打开的文档；未打开或非 PDF 时为 undefined */
   document: LoadedPdf | undefined;
   /** 读取条目当前正文 */
@@ -68,7 +70,11 @@ function whenAborted(signal: AbortSignal): Promise<never> {
   });
 }
 
-export function usePdfOcr({ itemId, document, getContent, saveContent }: UsePdfOcrOptions): PdfOcrState {
+function cacheScope(document: LoadedPdf | undefined, fileRevision?: string): [string] | [] {
+  return fileRevision && document ? [document.contentHash] : [];
+}
+
+export function usePdfOcr({ itemId, fileRevision, document, getContent, saveContent }: UsePdfOcrOptions): PdfOcrState {
   const pdf = document?.pdf;
   const [scannedPages, setScannedPages] = useState<number[] | null>(null);
   const [results, setResults] = useState<ReadonlyMap<number, OcrPageResult>>(NO_RESULTS);
@@ -80,6 +86,7 @@ export function usePdfOcr({ itemId, document, getContent, saveContent }: UsePdfO
   const runRef = useRef<AbortController | null>(null);
   const getContentRef = useLatestRef(getContent);
   const saveContentRef = useLatestRef(saveContent);
+  const textLayerRef = useRef<{ document: LoadedPdf; pages: string[] } | null>(null);
 
   const updateResults = useCallback((next: ReadonlyMap<number, OcrPageResult>) => {
     resultsRef.current = next;
@@ -90,11 +97,21 @@ export function usePdfOcr({ itemId, document, getContent, saveContent }: UsePdfO
   const commitText = useCallback(async () => {
     const text = ocrDocumentText(resultsRef.current);
     const previous = indexedTextRef.current;
-    if (text === (previous ?? '')) return;
-    await saveContentRef.current(replaceTextTail(getContentRef.current(), previous, text));
+    const saved = getContentRef.current();
+    if (text === (previous ?? '') && (!fileRevision || !text || saved.endsWith(text))) return;
+    if (fileRevision && document) {
+      const pages = textLayerRef.current?.document === document ? textLayerRef.current.pages : await extractPageTexts(document.pdf);
+      textLayerRef.current = { document, pages };
+      const content = replaceTextTail(pages.filter(Boolean).join('\n\n'), null, text);
+      if (!(await window.electron.workspace.indexAttachment(itemId, fileRevision, content, true))) {
+        throw new Error('原目录 PDF 已更新，请重新打开后识别');
+      }
+    } else {
+      await saveContentRef.current(replaceTextTail(saved, previous, text));
+    }
     indexedTextRef.current = text;
-    await window.electron.ocr.writeIndexedText(itemId, text);
-  }, [itemId, getContentRef, saveContentRef]);
+    await window.electron.ocr.writeIndexedText(itemId, text, ...cacheScope(document, fileRevision));
+  }, [itemId, fileRevision, document, getContentRef, saveContentRef]);
 
   // 读取缓存并检测扫描页；补写上次未写回正文的识别文本
   useEffect(() => {
@@ -107,16 +124,18 @@ export function usePdfOcr({ itemId, document, getContent, saveContent }: UsePdfO
 
     /** 逐页读取文本层检测扫描页，并写入缓存（写入失败只影响下次打开的速度，不影响本次识别） */
     const detectScannedPages = async (): Promise<number[]> => {
-      const scannedPages = findScannedPages(await extractPageTexts(pdf, controller.signal));
+      const pages = textLayerRef.current?.document === document ? textLayerRef.current.pages : await extractPageTexts(pdf, controller.signal);
+      if (fileRevision) textLayerRef.current = { document, pages };
+      const scannedPages = findScannedPages(pages);
       const data = serializeScanDetection({ contentHash, pageCount: pdf.numPages, scannedPages });
-      await window.electron.ocr.writeScanResult(itemId, data).catch((cause) => {
+      await window.electron.ocr.writeScanResult(itemId, data, ...cacheScope(document, fileRevision)).catch((cause) => {
         console.error('[Reading] 保存扫描页检测结果失败:', cause);
       });
       return scannedPages;
     };
 
     (async () => {
-      const stored = await window.electron.ocr.readResults(itemId);
+      const stored = await window.electron.ocr.readResults(itemId, ...cacheScope(document, fileRevision));
       if (controller.signal.aborted) return;
       const cached = new Map<number, OcrPageResult>();
       for (const { page, data } of stored.pages) {
@@ -140,7 +159,7 @@ export function usePdfOcr({ itemId, document, getContent, saveContent }: UsePdfO
     });
 
     return () => controller.abort();
-  }, [document, itemId, updateResults, commitText]);
+  }, [document, itemId, fileRevision, updateResults, commitText]);
 
   const run = useCallback(
     (rerun: boolean) => {
@@ -173,7 +192,7 @@ export function usePdfOcr({ itemId, document, getContent, saveContent }: UsePdfO
             // 释放画布内存
             canvas.width = 0;
             const result: OcrPageResult = { languages, lines: ocrLinesFromBlocks(blocks, scale) };
-            await window.electron.ocr.writePageResult(itemId, page, serializeOcrPage(result));
+            await window.electron.ocr.writePageResult(itemId, page, serializeOcrPage(result), ...cacheScope(document, fileRevision));
             updateResults(new Map(resultsRef.current).set(page, result));
             setProgress({ done: index + 1, total: pages.length });
           }
@@ -194,7 +213,7 @@ export function usePdfOcr({ itemId, document, getContent, saveContent }: UsePdfO
         }
       })();
     },
-    [pdf, scannedPages, itemId, updateResults, commitText]
+    [pdf, scannedPages, itemId, fileRevision, document, updateResults, commitText]
   );
 
   const cancel = useCallback(() => runRef.current?.abort(), []);

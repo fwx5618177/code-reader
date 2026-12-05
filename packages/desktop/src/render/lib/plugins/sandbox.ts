@@ -27,6 +27,8 @@ export type Permission =
   | 'ui:dialog'
   | 'ui:statusbar'
   | 'ui:view'
+  | 'ui:base-layout'
+  | 'ui:file-reader'
   | 'storage';
 
 export type PermissionCategory = 'editor' | 'ui' | 'storage';
@@ -46,6 +48,8 @@ export const PERMISSION_INFO: Record<Permission, PermissionInfo> = {
   'ui:dialog': { category: 'ui', description: '弹出输入框、选择列表与确认框', risk: 'low' },
   'ui:statusbar': { category: 'ui', description: '在状态栏显示一项信息', risk: 'low' },
   'ui:view': { category: 'ui', description: '在侧栏「插件视图」中显示列表', risk: 'low' },
+  'ui:base-layout': { category: 'ui', description: '为 Base 视图提供由应用渲染的布局和属性绑定', risk: 'low' },
+  'ui:file-reader': { category: 'ui', description: '为指定扩展名提供由应用渲染的阅读视图', risk: 'low' },
   storage: { category: 'storage', description: '在本机保存插件自己的数据', risk: 'low' },
 };
 
@@ -203,6 +207,10 @@ export function createSandboxedContext(
         checkPermission('editor:read');
         return host.editor.getSelection();
       },
+      getMarkdownSelection() {
+        checkPermission('editor:read');
+        return host.editor.getMarkdownSelection();
+      },
       getCursorPosition() {
         checkPermission('editor:read');
         return host.editor.getCursorPosition();
@@ -226,6 +234,10 @@ export function createSandboxedContext(
       insertText(text) {
         checkPermission('editor:write');
         host.editor.insertText(assertString(text, '文本'));
+      },
+      insertMarkdown(markdown) {
+        checkPermission('editor:write');
+        host.editor.insertMarkdown(assertString(markdown, 'Markdown'));
       },
       setCursorPosition(line, column) {
         checkPermission('editor:write');

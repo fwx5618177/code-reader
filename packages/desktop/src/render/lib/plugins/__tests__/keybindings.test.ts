@@ -8,6 +8,10 @@ import {
   keybindingText,
   matchesKeyboardEvent,
   parseKeybinding,
+  pluginCommandShortcutId,
+  pluginShortcutEntries,
+  recordKeybinding,
+  resolveAppShortcuts,
   resolveKeybindings,
   type KeybindingEntry,
 } from '../keybindings';
@@ -41,6 +45,15 @@ describe('parseKeybinding', () => {
 });
 
 describe('快捷键显示与匹配', () => {
+  it('Command 和 Ctrl 录入同一份可移植组合，并在另一种平台正确显示', () => {
+    const command = new KeyboardEvent('keydown', { key: 'G', code: 'KeyG', metaKey: true, shiftKey: true });
+    const control = new KeyboardEvent('keydown', { key: 'G', code: 'KeyG', ctrlKey: true, shiftKey: true });
+    const keys = recordKeybinding(command, 'mac')!;
+    expect(keys).toBe('Mod+Shift+G');
+    expect(recordKeybinding(control, 'win')).toBe(keys);
+    expect(formatKeybinding(resolveAppShortcuts({ search: keys }, 'linux').search.bindings[0]!, 'linux')).toBe('Ctrl+Shift+G');
+  });
+
   it('平台字段优先于通用写法', () => {
     const binding = { command: 'run', key: 'Ctrl+Alt+R', mac: 'Cmd+Shift+R' };
     expect(keybindingText(binding, 'mac')).toBe('Cmd+Shift+R');
@@ -68,10 +81,43 @@ describe('resolveKeybindings', () => {
     commandTitle: `命令${command}`,
   });
 
+  it('为插件命令追加组合时保留预设的编辑器焦点限制和平台组合', () => {
+    const builtin = pluginCommandShortcutId('builtin', 'tool', 'insert');
+    const manual = pluginCommandShortcutId('user', 'tool', 'insert');
+    expect(builtin).not.toBe(manual);
+    const command = { pluginId: 'tool', pluginName: '工具', title: '插入', commandId: 'insert', shortcutId: builtin };
+    const keys = pluginShortcutEntries(command, [{ command: 'insert', key: 'Mod+Alt+D', mac: 'Mod+Shift+D', when: 'editorFocus' }],
+      ['default', 'Mod+Shift+U']);
+    expect(resolveKeybindings(keys, 'mac').map(({ binding, label }) => [binding.when, label])).toEqual([
+      ['editorFocus', '⇧⌘D'], ['editorFocus', '⇧⌘U'],
+    ]);
+    expect(resolveKeybindings(keys, 'win').map(({ binding, label }) => [binding.when, label])).toEqual([
+      ['editorFocus', 'Ctrl+Alt+D'], ['editorFocus', 'Ctrl+Shift+U'],
+    ]);
+    expect(pluginShortcutEntries(command, [], null)).toEqual([]);
+  });
+
   it('与应用快捷键相同的绑定不生效', () => {
     const [resolved] = resolveKeybindings([entry('a', 'Mod+P')], 'mac');
     expect(resolved!.conflict).toBe('与应用快捷键「全局搜索」冲突，未生效');
     expect(resolved!.label).toBe('⌘P');
+  });
+
+  it('应用改键后释放旧组合，保护新组合和编辑器保留键', () => {
+    const [oldSearch, newSearch, bold] = resolveKeybindings(
+      [entry('a', 'Mod+P'), entry('b', 'Mod+Shift+G'), entry('c', 'Mod+B')],
+      'mac', { search: 'Mod+Shift+G', sidebar: null }
+    );
+    expect(oldSearch!.conflict).toBeNull();
+    expect(newSearch!.conflict).toContain('全局搜索');
+    expect(bold!.conflict).toContain('粗体');
+  });
+
+  it('同步来的两项自定义使用同一个组合时回退其中一项，并报告冲突命令', () => {
+    const settings = resolveAppShortcuts({ quickNote: 'Mod+Shift+G', search: 'Mod+Shift+G' }, 'mac');
+    expect(settings.quickNote.conflict).toBeUndefined();
+    expect(settings.search.conflict).toBe('快速输入');
+    expect(formatKeybinding(settings.search.bindings[0]!, 'mac')).toBe('⌘P');
   });
 
   it('多个插件绑定同一组合时靠前者生效，其余报告冲突', () => {

@@ -42,6 +42,7 @@ export type {
   ConfigurationContribution,
   ConfigurationProperty,
   FileTypeContribution,
+  BaseLayoutContribution,
 
   // API 类型
   StorageAPI,
