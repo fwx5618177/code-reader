@@ -23,7 +23,8 @@ test('captures live selected formatting, absolute links and Readability article 
   document.getSelection().addRange(range);
   const result = capturePage(document);
   assert.equal(result.url, pageUrl);
-  assert.equal(result.navigation, document.defaultView.performance.timeOrigin);
+  assert.equal(typeof result.navigation, 'string');
+  assert.equal(result.navigation, capturePage(document).navigation);
   assert.equal(result.title, 'Food guide');
   assert.equal('metadata' in result, false);
   assert.equal(result.selection, 'Some **bold words** and [a reference](<https://example.org/topics/more>).');
@@ -37,9 +38,7 @@ test('captures live selected formatting, absolute links and Readability article 
   assert.match(document.querySelector('img').getAttribute('srcset'), /one.jpg/);
 });
 
-const readFields = (doc, requests) => captureTemplateFields(doc, requests, {
-  url: doc.location.href, navigation: doc.defaultView.performance.timeOrigin,
-});
+const readFields = (doc, requests) => captureTemplateFields(doc, requests, capturePage(doc));
 
 test('提取顺序稳定的可见文本和明确指定的公开属性', () => {
   const { document } = new JSDOM(`<head><base href="https://example.org/topics/">
@@ -100,7 +99,9 @@ test('无效或私密的查询、文档改变和超出资源限制均返回错�
     { css: 'main:has(input[value])', format: 'text' }, { css: '[value] + .item', format: 'text' },
     { css: 'meta[content^="private"] + meta', attribute: 'content', format: 'text' },
   ]) assert.match(readFields(document, [request]).error, /选择器|属性/u);
-  assert.match(captureTemplateFields(document, [{ css: '.item', format: 'text' }], { ...initial, navigation: initial.navigation + 1 }).error, /页面/u);
+  const reloaded = new JSDOM('<main><a class="item">重载</a></main>', { url: pageUrl }).window.document;
+  capturePage(reloaded);
+  assert.match(captureTemplateFields(reloaded, [{ css: '.item', format: 'text' }], initial).error, /页面/u);
   nav.replaceState({}, '', '/another');
   assert.match(captureTemplateFields(document, [{ css: '.item', format: 'text' }], initial).error, /页面/u);
   assert.match(captureTemplateFields(document.implementation.createHTMLDocument('Detached'), [], initial).error, /页面/u);
@@ -119,7 +120,7 @@ test('同一次隔离读取按请求顺序返回 CSS、JSON-LD 和页面元数�
   const requests = [{ css: '.label', format: 'text' }, { kind: 'schema', type: 'Product', path: ['offers', 'price'] },
     { kind: 'schema', type: 'Product', path: ['stock'] }, { kind: 'meta', attribute: 'property', key: 'og:title' }];
   assert.deepEqual(readFields(document, requests), { items: [['公开标题'], 9, null, '摘录标题'] });
-  const expected = { url: document.location.href, navigation: document.defaultView.performance.timeOrigin };
+  const expected = capturePage(document);
   history.replaceState({}, '', '/changed');
   assert.match(captureTemplateFields(document, requests, expected).error, /页面/u);
 });

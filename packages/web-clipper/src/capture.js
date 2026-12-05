@@ -23,6 +23,7 @@ const BLOCKED_TAGS = new Set(['audio', 'button', 'canvas', 'embed', 'form', 'hea
 const EDITABLE_ROLES = new Set(['combobox', 'listbox', 'searchbox', 'spinbutton', 'textbox']);
 const BLOCK_DISPLAY = /^(?:block|flow-root|flex|grid|list-item|table(?:-row|-cell|-row-group)?)$/u;
 const encoder = new TextEncoder();
+const documentNavigations = new WeakMap();
 
 export function capturePage(doc) {
   const url = webUrl(doc.location.href);
@@ -30,7 +31,13 @@ export function capturePage(doc) {
   const base = webUrl(doc.baseURI) ?? url;
   const selection = captureSelection(doc, base);
   const title = doc.title.trim() || new URL(url).hostname;
-  const details = { title, url, selection, navigation: doc.defaultView?.performance.timeOrigin };
+  // 绑定实际文档，避免网页与扩展之间传递浮点时间戳时出现精度差异。
+  let navigation = documentNavigations.get(doc);
+  if (!navigation) {
+    navigation = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    documentNavigations.set(doc, navigation);
+  }
+  const details = { title, url, selection, navigation };
   const metadata = pageMetadata(doc);
   if (metadata) details.metadata = metadata;
   if (!doc.body || doc.getElementsByTagName('*').length > MAX_ELEMENTS) {
@@ -83,8 +90,8 @@ function validateSelector(css) {
 }
 
 function matchesDocument(doc, expected) {
-  const navigation = doc?.defaultView?.performance?.timeOrigin;
-  return Number.isFinite(navigation) && navigation > 0 && navigation === expected?.navigation &&
+  const navigation = documentNavigations.get(doc);
+  return Boolean(navigation) && navigation === expected?.navigation &&
     Boolean(doc.body && doc.location && webUrl(doc.location.href) === expected?.url && expected.url);
 }
 

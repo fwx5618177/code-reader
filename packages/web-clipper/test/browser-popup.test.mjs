@@ -94,7 +94,7 @@ test('Safari 隐私窗口不读取页面内容，也不显示剪藏或保存配�
 });
 
 test('仅提取当前模板的字段，切换时丢弃过期结果，读取失败时可以返回原样剪藏', async (t) => {
-  const page = { url: 'https://fixture.test/page', title: '网页', article: '正文', selection: '选区', navigation: 1234 };
+  const page = { url: 'https://fixture.test/page', title: '网页', article: '正文', selection: '选区', navigation: 'original-document' };
   const templates = [
     { id: '14141414-1414-4414-8414-141414141414', name: '站点模板', rules: ['fixture.test'],
       title: '{{title}}', markdown: '{{selector:.site}}', mode: 'link' },
@@ -116,7 +116,7 @@ test('仅提取当前模板的字段，切换时丢弃过期结果，读取失�
   const select = (value) => { chooser.value = value; chooser.dispatchEvent(new Event('change')); };
   assert.equal(save.disabled, true);
   assert.deepEqual(requests[0].request.target, { tabId: 8 });
-  assert.deepEqual(requests[0].request.args, [[{ css: '.site', format: 'text' }], { url: page.url, navigation: 1234 }]);
+  assert.deepEqual(requests[0].request.args, [[{ css: '.site', format: 'text' }], { url: page.url, navigation: page.navigation }]);
   select(templates[1].id);
   assert.deepEqual(requests[1].request.args[0], [{ css: '.manual', format: 'text' }]);
   requests[1].resolve([{ result: { items: [['当前页面字段']] } }]);
@@ -137,7 +137,7 @@ test('仅提取当前模板的字段，切换时丢弃过期结果，读取失�
 });
 
 test('自动匹配的模板将所请求的结构化字段整理成实际提交的剪藏', async (t) => {
-  const active = { url: 'https://fixture.test/page', title: '网页', article: '正文', selection: '', navigation: 1234,
+  const active = { url: 'https://fixture.test/page', title: '网页', article: '正文', selection: '', navigation: 'original-document',
     metadata: { types: ['Product'] } };
   const templates = [{ id: '14141414-1414-4414-8414-141414141414', name: '产品', rules: ['schema:Product'],
     title: '{{meta:property:og:title}}', markdown: '价格：{{schema:@Product:offers.price}}', mode: 'link' }];

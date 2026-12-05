@@ -131,7 +131,7 @@ function chooseTemplate(useDefaultMode = false) {
 
 async function readTemplateFields(state) {
   try {
-    if (!Number.isFinite(page.navigation)) throw new Error('当前网页限制读取模板字段，可以切换到原样剪藏。');
+    if (typeof page.navigation !== 'string' || !page.navigation) throw new Error('当前网页限制读取模板字段，可以切换到原样剪藏。');
     const [injected] = await extension.scripting.executeScript({
       target: { tabId: page.tabId },
       ...(!iosNative && { world: 'ISOLATED' }),
