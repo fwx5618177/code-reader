@@ -285,9 +285,9 @@ function renderBasePreview(view: BasePreview, register?: RegisterBaseLayout): HT
         th.textContent = title;
         header.appendChild(th);
       }
-      const body = table.createTBody();
+      const tableBody = table.createTBody();
       for (const entry of group.rows) {
-        const row = body.insertRow();
+        const row = tableBody.insertRow();
         view.columns.forEach((_title, index) => row.insertCell().appendChild(cell(entry, index)));
       }
       body.appendChild(table);
