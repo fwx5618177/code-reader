@@ -3,7 +3,7 @@
 // 自定义对话框，替代 Electron 不支持的 prompt()
 // ================================
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { X } from 'lucide-react';
 import styles from './InputDialog.module.scss';
 
@@ -50,16 +50,12 @@ const InputDialog: React.FC<InputDialogProps> = ({
   const [value, setValue] = useState(defaultValue);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // 对话框打开时重置值并聚焦
-  useEffect(() => {
-    if (isOpen) {
-      setValue(defaultValue);
-      // 延迟聚焦以确保对话框已渲染
-      setTimeout(() => {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      }, 50);
-    }
+  // 输入框挂载后立即接收键盘输入，避免弹窗可见时焦点还留在编辑器。
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    setValue(defaultValue);
+    inputRef.current?.focus();
+    inputRef.current?.select();
   }, [isOpen, defaultValue]);
 
   // 处理键盘事件

@@ -209,7 +209,8 @@ const scenarios = [
         selection.addRange(range);
       });
       await chooseCommand('笔记模板：将选区保存为模板');
-      await waitFor(() => app.exists('input[placeholder="模板名称"]'));
+      await waitFor(() => app.call(() => document.activeElement?.matches('input[placeholder="模板名称"]')),
+        { message: '笔记模板名称输入框未聚焦' });
       await app.type('本地模板');
       await app.press('Enter');
       await waitFor(() => app.call(() => document.body.innerText.includes('本地模板')));
@@ -379,7 +380,12 @@ const scenarios = [
       await quickOpen(app, '公式笔记');
       await waitFor(() => app.exists('.math-node-render'), { message: '没有渲染公式' });
       await app.mouseClick('.math-node-render');
-      await waitFor(() => app.call(() => document.activeElement?.classList.contains('math-node-input')), { message: '没有进入公式编辑' });
+      await waitFor(() => app.call(() => {
+        const focused = document.activeElement;
+        if (focused?.classList.contains('math-node-input')) return true;
+        const edits = [...document.querySelectorAll('.math-node-edit')].filter((node) => !node.hidden);
+        throw new Error(`当前焦点 ${focused?.tagName ?? '无'}，可见的公式源码框 ${edits.length}`);
+      }), { message: '没有进入公式编辑' });
       await app.call(() => {
         const input = document.activeElement;
         input.setSelectionRange(input.value.length, input.value.length);
@@ -710,7 +716,7 @@ try {
       const shot = join(ARTIFACTS, `${results.length + 1}.png`);
       await app.screenshot(shot).catch(() => {});
       results.push({ name: scenario.name, ok: false, error });
-      console.log(`  ✗ ${scenario.name}\n    ${error.message}\n    截图：${shot}`);
+      console.log(`  ✗ ${scenario.name}\n    ${error.stack ?? error.message}\n    截图：${shot}`);
     }
   }
 } finally {

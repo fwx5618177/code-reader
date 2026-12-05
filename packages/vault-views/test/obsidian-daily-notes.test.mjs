@@ -12,6 +12,13 @@ test('Obsidian 的默认日记文件和常用数字格式保留原路径', () =>
     ['归档/Café.md', '模板/Cafe\u0301.md']);
   assert.deepEqual(options, { directory: '日志', format: 'YYYY/MM/[记录]-YYYYMMDD', template: '模板/Cafe\u0301.md' });
   assert.equal(dailyNotePath('2026-12-06', options), '日志/2026/12/记录-20261206.md');
+  for (const [format, path] of [
+    ['YYYY/MMMM/DD', '2026/December/06.md'],
+    ['YYYY-MM-DD dddd', '2026-12-06 Sunday.md'],
+    ['YYYY/DDDo', '2026/340th.md'],
+  ]) {
+    assert.equal(dailyNotePath('2026-12-06', parseObsidianDailyNoteSettings(JSON.stringify({ format }), [])), path);
+  }
 });
 
 test('没有扩展名的模板沿用实际的 Markdown 扩展名，缺失时保留待确认的路径', () => {
@@ -24,7 +31,7 @@ test('配置无效、超出库目录或使用未兼容日期格式时明确提�
   for (const source of ['[1]', '{破损', '{"template":12}', '{"template":"../外部"}', '{"folder":"/外部"}', '{"format":"YYYY-MM"}']) {
     assert.throws(() => parseObsidianDailyNoteSettings(source, []));
   }
-  for (const format of ['YYYY/MMMM/DD', 'YYYY-MM-DD dddd', 'YYYY/MM/DD HH-mm', 'YYYY/DDDo', 'YYYYYYYY-MM-DD']) {
+  for (const format of ['YYYY/MM/DD HH-mm', 'YYYYYYYY-MM-DD']) {
     assert.throws(() => parseObsidianDailyNoteSettings(JSON.stringify({ format }), []), /日期格式/u);
   }
 });

@@ -23,18 +23,21 @@ test('保留 Obsidian 的分组、顺序、章节和块引用以及其他受支�
   assert.deepEqual(plan.entries.slice(0, 3).map((entry) => entry.group), ['研究', '研究 › 结果', '研究']);
 });
 
-test('外部文件、可执行网址、缺失目标和有过滤条件的图谱给出准确提示', () => {
+test('保留可迁移的图谱筛选，并报告外部文件、无效网址和缺失目标', () => {
   const plan = parseObsidianBookmarks(raw([
     { type: 'file', path: '../外部.md' }, { type: 'file', path: '.obsidian/app.json' },
     { type: 'url', url: 'javascript:Math.random()' }, { type: 'url', url: 'file:///tmp/test' },
     { type: 'graph', options: { search: 'tag:#work' } }, { type: 'search', query: 'match-case:Mixed' },
     { type: 'file', path: '缺失.md' }, { type: 'search', query: '"包含 match-case: 的原文"' },
   ]));
-  assert.equal(plan.entries.length, 2);
-  assert.equal(plan.issues.length, 6);
+  assert.equal(plan.entries.length, 3);
+  assert.equal(plan.issues.length, 5);
   const result = mapObsidianBookmarkTargets(plan, { file: () => undefined, folder: (path) => path });
-  assert.equal(result.entries.length, 1);
-  assert.equal(result.issues.length, 7);
+  assert.deepEqual(result.entries.map(({ target }) => target), [
+    { kind: 'graph', value: 'tag:#work' },
+    { kind: 'search', value: '"包含 match-case: 的原文"' },
+  ]);
+  assert.equal(result.issues.length, 6);
   assert.throws(() => parseObsidianBookmarks('{"bookmarks":[]}'), /Obsidian/u);
 });
 
