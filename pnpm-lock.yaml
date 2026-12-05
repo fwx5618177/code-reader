@@ -233,7 +233,7 @@ importers:
         specifier: ^1.0.5
         version: 1.0.5
       electron-updater:
-        specifier: ^6.8.9
+        specifier: 6.8.9
         version: 6.8.9
       fossil-delta:
         specifier: ^2.0.0

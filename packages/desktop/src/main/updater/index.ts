@@ -4,12 +4,17 @@
 // 流程见 update-service；能否原地安装见 code-signature
 // ================================
 
+import { join } from 'node:path';
 import { app, BrowserWindow, dialog, net, shell, type MessageBoxOptions } from 'electron';
-import type { AppUpdater } from 'electron-updater';
+import type { UpdateCheckResult } from 'electron-updater';
 import { detectUpdateDistribution, type ReleaseTarget } from './code-signature';
 import { checkOfficialRelease, releaseUrl } from './release-feed';
+import { retryUpdateRequest } from './update-network';
+import type { DownloadActivity } from './update-transfer';
+import { createUpdateAssetFetch, downloadUpdateWithResume } from './updater-transport';
 import {
   createUpdateService,
+  UpdateDownloadPaused,
   type Updater,
   type UpdateMessage,
   type UpdateService,
@@ -17,7 +22,7 @@ import {
 
 let service: UpdateService | null = null;
 
-async function loadAutoUpdater(target: ReleaseTarget): Promise<AppUpdater> {
+async function loadAutoUpdater(target: ReleaseTarget) {
   // electron-updater 是 CommonJS 包，主进程以 ESM 动态导入时 module.exports 位于 default 上
   const mod = await import('electron-updater');
   const api = mod.default ?? mod;
@@ -25,17 +30,53 @@ async function loadAutoUpdater(target: ReleaseTarget): Promise<AppUpdater> {
   const updater = target === 'appimage' ? new api.AppImageUpdater() : api.autoUpdater;
   updater.autoDownload = false;
   updater.autoInstallOnAppQuit = true;
-  return updater;
+  return { updater, CancellationToken: api.CancellationToken };
 }
 
 /** 首次检查时才加载 electron-updater，不拖慢启动 */
 function lazyUpdater(getTarget: () => Promise<ReleaseTarget>): Updater {
-  let loading: Promise<AppUpdater> | null = null;
+  let loading: ReturnType<typeof loadAutoUpdater> | null = null;
+  let latest: UpdateCheckResult | null = null;
+  let activeDownload: AbortController | null = null;
+  let activity: DownloadActivity = {};
   const get = () => (loading ??= getTarget().then(loadAutoUpdater));
   return {
-    checkForUpdates: async () => (await get()).checkForUpdates(),
-    downloadUpdate: async () => (await get()).downloadUpdate(),
-    quitAndInstall: () => void get().then((updater) => updater.quitAndInstall()),
+    async checkForUpdates() {
+      const { updater } = await get();
+      latest = await retryUpdateRequest(() => updater.checkForUpdates());
+      return latest;
+    },
+    async downloadUpdate() {
+      if (!latest?.isUpdateAvailable) throw new Error('请先检查可用的新版本');
+      const { updater, CancellationToken } = await get();
+      const token = new CancellationToken();
+      const controller = new AbortController();
+      const onAbort = () => token.cancel();
+      activeDownload = controller;
+      activity = {};
+      controller.signal.addEventListener('abort', onAbort, { once: true });
+      try {
+        return await downloadUpdateWithResume({
+          updater,
+          update: latest.updateInfo,
+          token,
+          // 更新器会清理自身的 pending 目录，续传缓存必须独立保存。
+          cacheDir: join(app.getPath('userData'), 'update-transfers'),
+          fetch: createUpdateAssetFetch(updater),
+          signal: controller.signal,
+          onActivity: next => { activity = { ...activity, ...next }; },
+        });
+      } catch (error) {
+        controller.signal.throwIfAborted();
+        throw error;
+      } finally {
+        controller.signal.removeEventListener('abort', onAbort);
+        activeDownload = null;
+      }
+    },
+    downloadActivity: () => activity,
+    pauseDownload: () => activeDownload?.abort(new UpdateDownloadPaused()),
+    quitAndInstall: () => void get().then(({ updater }) => updater.quitAndInstall()),
   };
 }
 
@@ -77,9 +118,12 @@ export function setupAutoUpdate(): UpdateService | null {
     updater: lazyUpdater(async () => (await getDistribution()).target),
     currentVersion,
     canInstallInPlace: async () => (await getDistribution()).inPlace,
-    checkForRelease: async () => checkOfficialRelease(
-      currentVersion, (await getDistribution()).target, process.arch, (url, options) => net.fetch(url, options),
-    ),
+    checkForRelease: async () => {
+      const { target } = await getDistribution();
+      return retryUpdateRequest(() => checkOfficialRelease(
+        currentVersion, target, process.arch, (url, options) => net.fetch(url, options),
+      ));
+    },
     showMessage,
     openExternal: (url) => shell.openExternal(url),
     releaseUrl,

@@ -58,6 +58,7 @@
 | 媒体 | `main/ocr/ipc-handlers.ts`、`main/media/media-protocol.ts` | OCR 与音视频 Range 请求。只读取当前库登记的文件。 |
 | 插件 | `main/plugins/{package-files,trust,market,catalog}.ts` | 保存用户添加的市场索引，固定所选版本与 ZIP 哈希，验签并安装。 |
 | 网页剪藏 | `main/web/ipc-handlers.ts` | 网页抓取、正文提取和剪藏收件箱。 |
+| 更新 | `main/updater` | 复用平台安装器和差分规划，在 `userData/update-transfers` 暂存区段和整包。按版本及清单哈希隔离，下载完成后由安装器继续校验和安装。 |
 | 系统接口 | `main/tray`、`main/index.ts`、`main/spellcheck` | 托盘与最近条目、窗口与菜单、自定义词典。 |
 
 ## 3. 渲染进程模块

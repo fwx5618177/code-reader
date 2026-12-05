@@ -1,6 +1,7 @@
 import { compareVersions } from '@code-reader/plugin-system/lifecycle';
 import type { ReleaseTarget } from './code-signature';
 import type { UpdateCheck } from './update-service';
+import { updateHttpError } from './update-network';
 
 /** 与 electron-builder.json 的 publish 配置一致。 */
 const REPOSITORY = 'fwx5618177/code-reader';
@@ -81,7 +82,7 @@ export async function checkOfficialRelease(
         redirect: 'error',
         signal,
       });
-      if (!response.ok) throw new Error(`无法查询官方发行记录（HTTP ${response.status}）`);
+      if (!response.ok) throw updateHttpError(response);
       const releases: unknown = await response.json();
       if (!Array.isArray(releases)) throw new Error('官方发行记录格式无效');
       for (const entry of releases) {
