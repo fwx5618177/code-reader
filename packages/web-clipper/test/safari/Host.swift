@@ -567,20 +567,27 @@ private struct SafariHarness {
         try await wait(description: "在窄视口加载真实弹窗内容和样式") {
             await bool(view, "Boolean(document.querySelector('#save')) && document.readyState === 'complete'")
         }
-        guard await bool(view, """
+        let layout = try await view.evaluateJavaScript("""
         (() => {
-          const width = document.documentElement.clientWidth;
+          const { clientWidth, scrollWidth } = document.documentElement;
           const selectors = ['#clip-title', '#markdown', '#save'];
           if (!document.querySelector('#clip-ai').hidden) selectors.push('#ai-context', '#ai-generate', '#ai-skip');
-          return width === 320 && document.documentElement.scrollWidth === width
-            && selectors.every((selector) => {
-              const element = document.querySelector(selector);
-              const rect = element.getBoundingClientRect();
-              return rect.width > 0 && rect.left >= 0 && rect.right <= width
-                && (element.tagName === 'BUTTON' || getComputedStyle(element).fontSize === '16px');
-            });
+          const invalid = selectors.flatMap((selector) => {
+            const element = document.querySelector(selector);
+            const { width, left, right } = element.getBoundingClientRect();
+            const { fontSize } = getComputedStyle(element);
+            if (width > 0 && left >= 0 && right <= clientWidth && (element.tagName === 'BUTTON' || fontSize === '16px')) return [];
+            return [{ selector, width, left, right, fontSize }];
+          });
+          return { viewport: innerWidth, clientWidth, scrollWidth, invalid };
         })()
-        """) else { throw HarnessError("iOS 弹窗在 320px 有裁切或输入字体小于 16px") }
+        """) as? [String: Any]
+        // 显示 AI 面板后可能出现纵向滚动条，clientWidth 不含滚动条宽度。
+        guard let layout, layout["viewport"] as? Int == 320,
+              let contentWidth = layout["clientWidth"] as? Int, layout["scrollWidth"] as? Int == contentWidth,
+              let invalid = layout["invalid"] as? [[String: Any]], invalid.isEmpty else {
+            throw HarnessError("iOS 弹窗在 320px 有裁切或输入字体小于 16px：\(String(describing: layout))")
+        }
     }
 
     @MainActor private static func verifyMobileInbox(_ url: URL, fixture: Fixture, host: BrowserHost, expectedSelection: String,
