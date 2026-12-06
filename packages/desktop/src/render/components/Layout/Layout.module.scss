@@ -73,3 +73,20 @@
   gap: var(--spacing-3);
   flex-shrink: 0;
 }
+
+.updateButton {
+  @include button-reset;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: 2px var(--spacing-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+
+  &:hover,
+  &:focus-visible {
+    background-color: var(--bg-hover);
+    color: var(--text-primary);
+  }
+}

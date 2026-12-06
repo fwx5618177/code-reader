@@ -735,7 +735,16 @@ export interface SyncFolderInspection {
 // Electron API Interface
 // ================================
 
+export interface DesktopAppInfo {
+  version: string;
+  canCheckForUpdates: boolean;
+}
+
 interface ElectronAPI {
+  appInfo: {
+    get(): Promise<DesktopAppInfo>;
+    checkForUpdates(): Promise<void>;
+  };
   browserClipper: {
     status(): Promise<BrowserClipperStatus>;
     setEnabled(enabled: boolean): Promise<BrowserClipperStatus>;

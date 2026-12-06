@@ -4,13 +4,14 @@
 // 使用 CSS Modules 实现样式
 // ================================
 
-import React from 'react';
-import { BookOpen, Brain, PenTool } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { BookOpen, Brain, PenTool, RefreshCw } from 'lucide-react';
 import TitleBar from '../TitleBar';
 import Ribbon from '../Ribbon';
 import PluginStatusBar from '../PluginHost/PluginStatusBar';
 import { AppMode, SidebarPanel } from '../../types/app-modes';
 import type { NavigationControls } from '../../hooks/useNavigationHistory';
+import type { DesktopAppInfo } from '../../types/electron';
 import styles from './Layout.module.scss';
 
 // ================================
@@ -82,6 +83,14 @@ const Layout: React.FC<LayoutProps> = ({
   onPanelChange,
   statusContent,
 }) => {
+  const [appInfo, setAppInfo] = useState<DesktopAppInfo>();
+
+  useEffect(() => {
+    void window.electron?.appInfo?.get().then(setAppInfo).catch((error: unknown) => {
+      console.error('[Layout] 读取应用版本失败', error);
+    });
+  }, []);
+
   // 处理模式变更
   const handleModeChange = (mode: AppMode) => {
     onModeChange?.(mode);
@@ -131,6 +140,22 @@ const Layout: React.FC<LayoutProps> = ({
         <div className={styles.statusbarContent}>{statusContent}</div>
         <div className={styles.statusbarRight}>
           <PluginStatusBar />
+          {appInfo && (appInfo.canCheckForUpdates ? (
+            <button
+              type="button"
+              className={styles.updateButton}
+              title="检查更新"
+              aria-label={`检查更新，当前版本 ${appInfo.version}`}
+              onClick={() => void window.electron.appInfo.checkForUpdates().catch((error: unknown) => {
+                console.error('[Layout] 检查更新失败', error);
+              })}
+            >
+              <RefreshCw size={12} aria-hidden="true" />
+              v{appInfo.version}
+            </button>
+          ) : (
+            <span title="当前应用版本">v{appInfo.version}</span>
+          ))}
         </div>
       </footer>
     </div>

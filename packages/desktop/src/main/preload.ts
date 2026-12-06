@@ -298,6 +298,11 @@ contextBridge.exposeInMainWorld('electron', {
   // 平台信息
   platform: process.platform,
 
+  appInfo: {
+    get: () => ipcRenderer.invoke('app:info'),
+    checkForUpdates: () => ipcRenderer.invoke('app:checkForUpdates'),
+  },
+
   browserClipper: {
     status: () => ipcRenderer.invoke(browserClipperChannels.status),
     setEnabled: (enabled: boolean) => ipcRenderer.invoke(browserClipperChannels.setEnabled, enabled),

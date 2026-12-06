@@ -50,6 +50,16 @@ import { browserClipperChannels } from '../shared/browser-clipper';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+const rendererEntryUrl = process.env.NODE_ENV === 'development'
+  ? 'http://localhost:5173/'
+  : pathToFileURL(join(__dirname, '../index.html')).href;
+
+function isAppEntry(url: string): boolean {
+  const address = new URL(url);
+  address.search = '';
+  address.hash = '';
+  return address.href === rendererEntryUrl;
+}
 
 /** 平台差异（窗口外观、应用图标、退出行为） */
 const platform = currentPlatform();
@@ -76,17 +86,13 @@ function setupBrowserClipper() {
     },
   });
   browserClipper = service;
-  const expected = process.env.NODE_ENV === 'development' ? 'http://localhost:5173/' : pathToFileURL(join(__dirname, '../index.html')).href;
   const handle = <Args extends unknown[], Result>(channel: string, action: (...args: Args) => Result) => {
     ipcMain.handle(channel, (event, ...args: Args) => {
       const frame = event.senderFrame;
       if (!frame?.url || frame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
         throw new Error('仅可从 Code Reader 主界面操作网页剪藏');
       }
-      const address = new URL(frame.url);
-      address.search = '';
-      address.hash = '';
-      if (address.href !== expected) throw new Error('网页剪藏请求来源无效');
+      if (!isAppEntry(frame.url)) throw new Error('网页剪藏请求来源无效');
       return action(...args);
     });
   };
@@ -336,7 +342,19 @@ function createChildWindow(mode: string): BrowserWindow {
 }
 
 // 设置IPC通信
-function setupIPC() {
+function setupIPC(checkForUpdates?: () => Promise<void>) {
+  ipcMain.handle('app:info', () => ({
+    version: app.getVersion(),
+    canCheckForUpdates: Boolean(checkForUpdates),
+  }));
+  ipcMain.handle('app:checkForUpdates', (event) => {
+    const frame = event.senderFrame;
+    if (!frame?.url || frame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender) || !isAppEntry(frame.url)) {
+      throw new Error('检查更新请求来源无效');
+    }
+    return checkForUpdates?.();
+  });
+
   // =====================================
   // 窗口控制
   // =====================================
@@ -449,11 +467,7 @@ function setupIPC() {
     if (typeof content !== 'string' || !frame?.url || frame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender)) {
       throw new Error('应用设置写入请求无效');
     }
-    const address = new URL(frame.url);
-    address.search = '';
-    address.hash = '';
-    const expected = process.env.NODE_ENV === 'development' ? 'http://localhost:5173/' : pathToFileURL(join(__dirname, '../index.html')).href;
-    if (address.href !== expected) throw new Error('应用设置写入请求来源无效');
+    if (!isAppEntry(frame.url)) throw new Error('应用设置写入请求来源无效');
     const directory = app.getPath('userData');
     await mkdir(directory, { recursive: true });
     const temporary = join(directory, `.settings-${randomUUID()}.tmp`);
@@ -642,10 +656,11 @@ async function cleanup() {
 // 应用准备就绪时创建窗口
 app.whenReady().then(async () => {
   const updates = setupAutoUpdate();
+  const checkForUpdates = updates?.checkNow;
   installAppMenu(platform.id === 'mac', {
-    checkForUpdates: updates ? () => void updates.checkNow() : undefined,
+    checkForUpdates: checkForUpdates ? () => void checkForUpdates() : undefined,
   });
-  setupIPC();
+  setupIPC(checkForUpdates);
   await Promise.all([initializeServices(), setupBrowserClipper().catch((error: unknown) => {
     console.error('[BrowserClipper] 初始化失败:', error);
   })]);
