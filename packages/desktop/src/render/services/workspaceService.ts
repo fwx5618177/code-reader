@@ -40,8 +40,10 @@ class WorkspaceService {
     return this.mutate(() => window.electron.workspace.create(input));
   }
 
-  openFolder(): Promise<WorkspaceInfo | null> {
-    return this.mutate(() => window.electron.workspace.openFolder());
+  /** 选取目录并打开对应知识库，取消或选择当前目录时留在原处。 */
+  async openFolder(): Promise<void> {
+    const workspace = await this.mutate(() => window.electron.workspace.openFolder());
+    if (workspace && !workspace.isCurrent) await this.switchTo(workspace.id);
   }
 
   /** 修改名称与颜色 */

@@ -113,6 +113,8 @@ function renderWorkspace(
     onCreateNote: vi.fn(),
     onRenameItem: vi.fn(() => Promise.resolve()),
     onQuickCapture: vi.fn(),
+    onImportFiles: vi.fn(),
+    onOpenGuide: vi.fn(),
     onOpenSettings: vi.fn(),
   };
   return { props, ...render(<StatefulWorkspace {...props} />) };
@@ -148,7 +150,7 @@ describe('KnowledgeWorkspace', () => {
 
   it('没有条目时显示引导并可快速收集', () => {
     const { props } = renderWorkspace([]);
-    fireEvent.click(screen.getByRole('button', { name: /快速收集第一条内容/ }));
+    fireEvent.click(screen.getByRole('button', { name: /写第一篇笔记/ }));
     expect(props.onQuickCapture).toHaveBeenCalled();
   });
 

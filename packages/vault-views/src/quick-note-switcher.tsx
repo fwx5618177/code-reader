@@ -133,7 +133,7 @@ export function QuickNoteSwitcher({ notes, recent, folder, loadingAliases, onOpe
       value={query} onKeyDown={keyDown} onChange={(event) => { setSelection(undefined); setQuery(event.target.value); setError(''); }} />
     {error && <p role="alert" className={styles.error}>{error}</p>}
     {results.length === 0 && <p className={styles.empty} role="status">
-      {delayed || loadingAliases ? '正在匹配笔记…' : query.trim() ? '没有匹配的笔记' : '还没有 Markdown 笔记'}
+      {delayed || loadingAliases ? '正在匹配笔记…' : query.trim() ? '没有匹配的笔记' : '还没有 Markdown 笔记。输入名称后按回车即可新建。'}
     </p>}
     <ul id={listId} ref={list} role="listbox" aria-label={query.trim() ? '匹配的笔记' : '最近的笔记'} aria-busy={delayed} className={styles.list}>
       {results.map(({ note, title, matchedAlias }, index) => <li key={note.id} role="option" id={`${listId}-${index}`} aria-selected={index === active}

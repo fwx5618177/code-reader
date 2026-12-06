@@ -71,8 +71,7 @@ const WorkspaceSelector: React.FC = () => {
     setError(null);
     setPickingFolder(true);
     try {
-      const workspace = await workspaceService.openFolder();
-      if (workspace) await switchTo(workspace);
+      await workspaceService.openFolder();
     } catch (err) {
       setError(`打开文件夹失败：${ipcErrorMessage(err)}`);
     } finally {
@@ -114,7 +113,7 @@ const WorkspaceSelector: React.FC = () => {
                   role="menuitemradio"
                   aria-checked={workspace.isCurrent}
                   onClick={() => void switchTo(workspace)}
-                  disabled={!!switchingId}
+                  disabled={!!switchingId || pickingFolder}
                   title={workspace.isCurrent ? '当前知识库' : `切换到「${workspace.name}」`}
                 >
                   <WorkspaceAvatar workspace={workspace} />
@@ -147,7 +146,9 @@ const WorkspaceSelector: React.FC = () => {
             ))}
           </div>
 
-          {switchingId && <p className={styles.hint}>正在切换知识库…</p>}
+          {(switchingId || pickingFolder) && (
+            <p className={styles.hint}>{switchingId ? '正在切换知识库…' : '正在打开文件夹…'}</p>
+          )}
           {error && <p className={styles.error}>{error}</p>}
 
           <div className={styles.dropdownFooter}>

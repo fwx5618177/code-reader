@@ -143,22 +143,6 @@
   line-height: $line-height-relaxed;
 }
 
-.kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 20px;
-  padding: 0 var(--spacing-1);
-  margin: 0 2px;
-  background-color: var(--bg-tertiary);
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-  font-family: $font-sans;
-  color: var(--text-muted);
-}
-
 // ================================
 // 三种模式
 // ================================
@@ -215,64 +199,9 @@
     margin-top: var(--spacing-1);
   }
 
-  kbd {
-    @extend .kbd;
-  }
-
-  code {
-    padding: 0 var(--spacing-1);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-tertiary);
-    font-family: $font-mono;
-    font-size: var(--font-size-xs);
-    color: var(--accent-secondary);
-  }
-
   strong {
     color: var(--text-primary);
   }
-}
-
-// ================================
-// 快捷键网格
-// ================================
-
-.shortcutGrid {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: var(--spacing-2);
-}
-
-.shortcutItem {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-  padding: var(--spacing-2);
-  background-color: var(--bg-tertiary);
-  border-radius: var(--radius-sm);
-}
-
-.shortcutCode {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 36px;
-  padding: 2px var(--spacing-1);
-  background-color: var(--bg-primary);
-  border: 1px solid var(--border-primary);
-  border-radius: var(--radius-sm);
-  font-family: $font-mono;
-  font-size: var(--font-size-xs);
-  color: var(--accent-secondary);
-  flex-shrink: 0;
-}
-
-.shortcutText {
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
 }
 
 // ================================

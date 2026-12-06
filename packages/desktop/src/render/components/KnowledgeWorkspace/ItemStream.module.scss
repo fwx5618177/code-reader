@@ -308,44 +308,84 @@
   line-height: 1.6;
 }
 
-.typeGrid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--spacing-2);
-  width: 100%;
-  max-width: 520px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  text-align: left;
+.onboarding {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: clamp(24px, 4vw, 56px);
+  overflow: auto;
+  @include scrollbar;
 }
 
-.typeCard {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--spacing-2);
-  padding: var(--spacing-2) var(--spacing-3);
-  background-color: var(--bg-secondary);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+.onboardingContent {
+  display: grid;
+  gap: var(--spacing-5);
+  width: min(100%, 36rem);
+  margin: auto;
 
-  svg {
-    flex-shrink: 0;
-    margin-top: 2px;
-    color: var(--accent-primary);
+  h3 {
+    margin-bottom: var(--spacing-2);
+    font-size: var(--font-size-2xl);
+  }
+
+  p {
+    margin: 0;
+    line-height: 1.6;
+  }
+
+  > button {
+    justify-self: start;
   }
 }
 
-.typeName {
-  color: var(--text-primary);
-  font-size: var(--font-size-sm);
-  font-weight: $font-weight-medium;
+.onboardingActions {
+  display: grid;
+  gap: var(--spacing-2);
 }
 
-.typeDesc {
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  line-height: 1.4;
+.onboardingAction {
+  @include button-reset;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-3);
+  padding: var(--spacing-3) var(--spacing-4);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  text-align: left;
+
+  &[data-primary='true'] {
+    border-color: var(--accent-primary);
+    background: var(--accent-primary-alpha);
+  }
+
+  &:enabled:hover {
+    border-color: var(--accent-primary);
+    background: var(--bg-hover);
+  }
+
+  > svg {
+    color: var(--accent-primary);
+  }
+
+  > span {
+    display: grid;
+    gap: var(--spacing-1);
+
+    > span {
+      color: var(--text-secondary);
+      font-size: var(--font-size-sm);
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
+.onboardingError {
+  color: var(--color-error);
 }
 
 .primaryButton {

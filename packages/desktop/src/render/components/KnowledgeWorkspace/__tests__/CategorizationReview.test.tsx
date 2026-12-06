@@ -93,6 +93,7 @@ describe('CategorizationReview', () => {
     const onOpenReview = vi.fn();
     const toolbarProps = {
       view: 'items' as const,
+      hasItems: false,
       onViewChange: vi.fn(),
       scopeLabel: '全部条目',
       scopeCount: 0,

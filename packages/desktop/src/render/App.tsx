@@ -1842,6 +1842,8 @@ const App: React.FC = () => {
               onCreateNote={(title) => void createNoteFromLink(title)}
               onRenameItem={handleRenameItem}
               onQuickCapture={() => dispatch({ type: 'OPEN_QUICK_INPUT', payload: 'text' })}
+              onImportFiles={() => dispatch({ type: 'OPEN_QUICK_INPUT', payload: 'file' })}
+              onOpenGuide={handleOpenUserGuide}
               onBrowserClipper={() => { browserClips.refresh(); setBrowserClipperOpen(true); }}
               browserClipCount={browserClips.items.length}
               onOpenSettings={() => dispatch({ type: 'TOGGLE_SETTINGS', payload: true })}

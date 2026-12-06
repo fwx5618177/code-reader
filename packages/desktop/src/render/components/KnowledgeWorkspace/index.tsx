@@ -65,6 +65,8 @@ export interface KnowledgeWorkspaceProps {
   onRenameItem: (id: string, title: string) => Promise<void>;
   /** 打开快速输入 */
   onQuickCapture: () => void;
+  onImportFiles: () => void;
+  onOpenGuide: () => void;
   onBrowserClipper?: () => void;
   browserClipCount?: number;
   /** 打开设置（用于引导配置 AI 服务商） */
@@ -95,6 +97,8 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
   onCreateNote,
   onRenameItem,
   onQuickCapture,
+  onImportFiles,
+  onOpenGuide,
   onBrowserClipper,
   browserClipCount,
   onOpenSettings,
@@ -182,6 +186,7 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
   );
 
   const selectedItem = selectedItemId ? itemsById.get(selectedItemId) : undefined;
+  const hasItems = kb.items.length > 0;
 
   // ---------- 交互 ----------
 
@@ -230,8 +235,10 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
   // ---------- 渲染 ----------
 
   const renderStream = () => {
-    if (kb.loading && kb.items.length === 0) return <StreamSkeleton />;
-    if (kb.items.length === 0) return kb.error ? null : <Onboarding onQuickCapture={onQuickCapture} />;
+    if (!hasItems) {
+      if (kb.loading) return <StreamSkeleton />;
+      return kb.error ? null : <Onboarding onQuickCapture={onQuickCapture} onImportFiles={onImportFiles} onOpenGuide={onOpenGuide} />;
+    }
     if (groups.length === 0) {
       return hasActiveFilters(filters) ? (
         <NoMatches onClearFilters={() => setFilters(EMPTY_FILTERS)} />
@@ -258,6 +265,7 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
     <div className={styles.workspace}>
       <Toolbar
         view={view}
+        hasItems={hasItems}
         onViewChange={setView}
         scopeLabel={scope.label}
         scopeCount={scoped.length}
@@ -308,7 +316,7 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
           )}
         </main>
 
-        {prefs.inspectorOpen && (
+        {hasItems && prefs.inspectorOpen && (
           <ResizablePanel spec={PANELS.inspector} side="right" label="调整详情面板宽度">
             <Inspector
               item={selectedItem}

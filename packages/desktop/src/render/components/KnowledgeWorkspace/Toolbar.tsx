@@ -50,6 +50,7 @@ const LAYOUT_OPTIONS: { layout: StreamLayout; label: string; icon: typeof ListIc
 
 export interface ToolbarProps {
   view: WorkspaceView;
+  hasItems: boolean;
   onViewChange: (view: WorkspaceView) => void;
   scopeLabel: string;
   /** 范围内条目数 */
@@ -80,6 +81,7 @@ export interface ToolbarProps {
 
 export const Toolbar: React.FC<ToolbarProps> = ({
   view,
+  hasItems,
   onViewChange,
   scopeLabel,
   scopeCount,
@@ -143,7 +145,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
 
         <div className={styles.spacer} />
 
-        {isItems && (
+        {isItems && hasItems && (
           <label className={styles.search}>
             <Search size={14} className={styles.searchIcon} />
             <input
@@ -169,16 +171,18 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           </label>
         )}
 
-        <LibraryAiButton
-          className={styles.control}
-          label="自动归类"
-          icon={FolderTree}
-          confirmTitle="自动归类整个知识库"
-          confirmMessage="AI 将为所有条目建议文件夹（必要时新建）、补充规范化的标签，并找出近似重复的标签。建议不会直接应用，完成后在「待审阅」中逐条接受或拒绝；未审阅的旧建议会被新结果取代。"
-          busy={categorizing}
-          run={requestCategorizeLibrary}
-          onOpenSettings={onOpenSettings}
-        />
+        {hasItems && (
+          <LibraryAiButton
+            className={styles.control}
+            label="自动归类"
+            icon={FolderTree}
+            confirmTitle="自动归类整个知识库"
+            confirmMessage="AI 将为所有条目建议文件夹（必要时新建）、补充规范化的标签，并找出近似重复的标签。建议不会直接应用，完成后在「待审阅」中逐条接受或拒绝；未审阅的旧建议会被新结果取代。"
+            busy={categorizing}
+            run={requestCategorizeLibrary}
+            onOpenSettings={onOpenSettings}
+          />
+        )}
 
         {pendingReviewCount > 0 && (
           <button
@@ -204,18 +208,20 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           快速收集
         </button>
 
-        <button
-          type="button"
-          className={styles.iconButton}
-          aria-pressed={prefs.inspectorOpen}
-          title={prefs.inspectorOpen ? '隐藏详情面板' : '显示详情面板'}
-          onClick={() => onPrefsChange({ inspectorOpen: !prefs.inspectorOpen })}
-        >
-          {prefs.inspectorOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
-        </button>
+        {hasItems && (
+          <button
+            type="button"
+            className={styles.iconButton}
+            aria-pressed={prefs.inspectorOpen}
+            title={prefs.inspectorOpen ? '隐藏详情面板' : '显示详情面板'}
+            onClick={() => onPrefsChange({ inspectorOpen: !prefs.inspectorOpen })}
+          >
+            {prefs.inspectorOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
+          </button>
+        )}
       </div>
 
-      {isItems && (
+      {isItems && (hasItems || tags.length > 0) && (
         <div className={styles.row}>
           <div className={styles.chips} role="group" aria-label="按类型筛选">
             <button

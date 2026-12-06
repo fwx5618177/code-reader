@@ -1,7 +1,7 @@
 // ================================
 // “从这里开始”卡片
 // 第一次启动时显示一次（任意模式），之后从写作侧栏的 ?、菜单栏 帮助 → 从这里开始 打开。
-// 只讲三种模式、前四步与常用快捷键，细节交给完整的使用指南
+// 讲清三种模式和第一次使用的步骤，细节交给完整的使用指南。
 // ================================
 
 import React, { useCallback, useEffect } from 'react';
@@ -37,43 +37,29 @@ const MODES = [
   {
     icon: <Inbox size={18} />,
     name: '知识库',
-    key: '⌘1',
-    text: '随手收集想法、录音、图片、文件、网页，AI 自动写摘要、打标签、找关联',
+    text: '收集笔记、课件和网页，再用文件夹、标签或搜索找回它们。',
   },
   {
     icon: <PenLine size={18} />,
     name: '写作',
-    key: '⌘2',
-    text: '写 Markdown 笔记（输入即渲染）与 LaTeX 论文，[[ ]] 链接其他笔记',
+    text: '编辑 Markdown 笔记和 LaTeX 文稿。输入 [[ 可以链接另一篇笔记。',
   },
-  { icon: <BookOpenText size={18} />, name: '阅读', key: '⌘3', text: '读网页剪藏、PDF、EPUB，高亮后摘录回知识库' },
+  { icon: <BookOpenText size={18} />, name: '阅读', text: '打开网页、PDF 和 EPUB。选中文字可高亮或保存为摘录。' },
 ];
 
 const FIRST_STEPS: React.ReactNode[] = [
   <>
-    打开设置 → <strong>AI 服务</strong>，添加服务商并填写 API Key 即可启用自动整理
+    点左侧的 <strong>快速笔记</strong>，写几句话，再点保存。
   </>,
   <>
-    点击左侧的 <strong>快速笔记</strong> 写下一句话，<kbd>⌘↵</kbd> 保存到知识库
+    有课件要读时，在快速输入中选 <strong>文件</strong>，添加后在「阅读」里打开 PDF。
   </>,
   <>
-    切换到写作，在左侧新建 Markdown 文档，输入 <code># 标题</code>、<code>**粗体**</code>、
-    <code>$E=mc^2$</code>
+    已有 Markdown 笔记时，从左上角的知识库菜单选 <strong>打开文件夹知识库</strong>。
   </>,
   <>
-    在文档里输入 <code>[[</code> 选择另一篇笔记，右侧“参考”面板会出现双向链接
+    资料多了以后，用顶部搜索框找笔记、文件和正文。
   </>,
-];
-
-const SHORTCUTS: Array<[string, string]> = [
-  ['⌘N', '快速记录'],
-  ['⌘P', '全局搜索'],
-  ['⌘1 / 2 / 3', '切换模式'],
-  ['⌘,', '设置'],
-  ['⌃空格', '补全'],
-  ['⌘/', '编辑 ↔ 预览'],
-  ['⌘⇧P', '命令面板'],
-  ['F1', '使用指南'],
 ];
 
 const WelcomeGuide: React.FC<WelcomeGuideProps> = ({ isOpen, onClose, onOpenGuide }) => {
@@ -118,7 +104,7 @@ const WelcomeGuide: React.FC<WelcomeGuideProps> = ({ isOpen, onClose, onOpenGuid
         </div>
 
         <div className={styles.welcomeGuideContent}>
-          <p className={styles.intro}>一个应用里有三种模式，用顶部标签或快捷键切换。所有内容只保存在本机。</p>
+          <p className={styles.intro}>Code Reader 是一个本地优先的笔记与资料工具。用顶部的三个标签切换工作区。</p>
 
           <section className={styles.guideSection}>
             <ul className={styles.modeList}>
@@ -126,9 +112,7 @@ const WelcomeGuide: React.FC<WelcomeGuideProps> = ({ isOpen, onClose, onOpenGuid
                 <li key={mode.name} className={styles.modeItem}>
                   <span className={styles.modeIcon}>{mode.icon}</span>
                   <div>
-                    <div className={styles.modeName}>
-                      {mode.name} <kbd className={styles.kbd}>{mode.key}</kbd>
-                    </div>
+                    <div className={styles.modeName}>{mode.name}</div>
                     <p className={styles.guideSectionText}>{mode.text}</p>
                   </div>
                 </li>
@@ -137,24 +121,12 @@ const WelcomeGuide: React.FC<WelcomeGuideProps> = ({ isOpen, onClose, onOpenGuid
           </section>
 
           <section className={styles.guideSection}>
-            <h3 className={styles.guideSectionTitle}>前四步</h3>
+            <h3 className={styles.guideSectionTitle}>第一次怎么用</h3>
             <ol className={styles.stepList}>
               {FIRST_STEPS.map((step, index) => (
                 <li key={index}>{step}</li>
               ))}
             </ol>
-          </section>
-
-          <section className={styles.guideSection}>
-            <h3 className={styles.guideSectionTitle}>默认快捷键（Windows / Linux 上 ⌘ 换成 Ctrl）</h3>
-            <ul className={styles.shortcutGrid}>
-              {SHORTCUTS.map(([key, text]) => (
-                <li key={key} className={styles.shortcutItem}>
-                  <kbd className={styles.shortcutCode}>{key}</kbd>
-                  <span className={styles.shortcutText}>{text}</span>
-                </li>
-              ))}
-            </ul>
           </section>
         </div>
 
