@@ -135,6 +135,8 @@ jobs:
         working-directory: packages/desktop
         shell: bash
         env:
+          # macOS 两种架构共用暂存目录，原生模块重建不能覆盖已经封装的文件。
+          USE_HARD_LINKS: ${{ matrix.platform == 'mac' && 'false' || '' }}
           CSC_LINK: ${{ matrix.platform == 'mac' && secrets.CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ matrix.platform == 'mac' && secrets.CSC_KEY_PASSWORD || '' }}
           WIN_CSC_LINK: ${{ matrix.platform == 'win' && secrets.WIN_CSC_LINK || '' }}
