@@ -154,22 +154,21 @@ export const PluginHost: React.FC<{ children: React.ReactNode }> = ({ children }
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [closeDialog, openCommandPalette]);
 
-  // 插件快捷键：捕获阶段处理；对话框打开时不响应，与应用快捷键冲突的绑定已在解析时排除
-  const keybindings = snapshot.contributions.keybindings;
+  // 按键时读取最新绑定，授权或同步后无需等待 React 重挂监听器。
   useEffect(() => {
-    const active = keybindings.filter((item) => !item.conflict);
-    if (active.length === 0) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (shouldIgnoreShortcut(e) || dialogRef.current || pluginService.getSnapshot().permissionRequest || document.querySelector('dialog[open]')) return;
-      const match = active.find((item) => matchesKeyboardEvent(item.parsed, e));
-      if (!match || (match.binding.when === 'editorFocus' && !isEditorFocused())) return;
+      if (shouldIgnoreShortcut(e) || dialogRef.current) return;
+      const { permissionRequest, contributions } = pluginService.getSnapshot();
+      if (permissionRequest) return;
+      const match = contributions.keybindings.find((item) => !item.conflict && matchesKeyboardEvent(item.parsed, e));
+      if (!match || document.querySelector('dialog[open]') || (match.binding.when === 'editorFocus' && !isEditorFocused())) return;
       e.preventDefault();
       e.stopPropagation();
       runCommand(match.pluginId, match.binding.command);
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [keybindings]);
+  }, []);
 
   const contextValue = useMemo(() => ({ openCommandPalette, runCommand, registerAppCommand }), [openCommandPalette, registerAppCommand]);
 
@@ -246,7 +245,8 @@ export const PluginHost: React.FC<{ children: React.ReactNode }> = ({ children }
     <PluginHostContext.Provider value={contextValue}>
       {children}
       {renderDialog()}
-      {snapshot.permissionRequest && (
+      {/* 启用中的插件若需要输入，先显示插件对话框，避免授权界面挡住它。 */}
+      {snapshot.permissionRequest && !(snapshot.permissionRequest.applying && dialog) && (
         <PermissionDialog
           request={snapshot.permissionRequest}
           onAllow={() => pluginService.resolvePermissionRequest(true)}

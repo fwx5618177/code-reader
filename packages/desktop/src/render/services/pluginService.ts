@@ -101,12 +101,13 @@ interface SyncedConfigurationField {
   property: PluginConfigurationProperty;
 }
 
-/** 等待用户确认的授权请求 */
+/** 插件授权确认与处理状态 */
 export interface PermissionRequest {
   pluginId: PluginId;
   pluginName: string;
   version: string;
   permissions: Permission[];
+  applying?: boolean;
 }
 
 /** 插件命令（命令面板、斜杠菜单、工具栏等入口共用） */
@@ -224,7 +225,8 @@ class PluginService {
   private initialized: Promise<void> | null = null;
   /** 修改插件状态的操作串行执行，避免启用、激活、重新加载、卸载交错 */
   private queue: Promise<unknown> = Promise.resolve();
-  private readonly permissionQueue: Array<{ request: PermissionRequest; resolve: (allowed: boolean) => void }> = [];
+  // 授权发生在串行的插件操作内，一次只等待一个决定。
+  private permissionDecision: ((allowed: boolean) => void) | null = null;
   /** 已发生的激活事件（本次运行期间） */
   private readonly firedEvents = new Set<string>();
   /** 最近一次依赖解析的结果 */
@@ -316,12 +318,12 @@ class PluginService {
     return this.serialize(async () => {
       if (enabled) {
         this.failed.delete(pluginId);
-        if (!(await this.ensureGranted(pluginId))) return;
+        await this.ensureGranted(pluginId, () => this.reconcile());
       } else {
         const key = pluginDataKey(pluginId, this.findEntry(pluginId)?.source);
         await this.savePreferences(disable(this.preferences, key));
+        await this.reconcile();
       }
-      await this.reconcile();
     });
   }
 
@@ -332,8 +334,11 @@ class PluginService {
       this.failed.delete(pluginId);
       await this.scan();
       const entry = this.findEntry(pluginId);
-      if (entry?.enabled && entry.manifest && !entry.blocked) await this.ensureGranted(pluginId);
-      await this.reconcile();
+      if (entry?.enabled && entry.manifest && !entry.blocked) {
+        await this.ensureGranted(pluginId, () => this.reconcile());
+      } else {
+        await this.reconcile();
+      }
     });
   }
 
@@ -517,9 +522,12 @@ class PluginService {
 
   /** PermissionDialog 的确认结果 */
   resolvePermissionRequest(allowed: boolean): void {
-    const current = this.permissionQueue.shift();
-    current?.resolve(allowed);
-    this.setSnapshot({ permissionRequest: this.permissionQueue[0]?.request ?? null });
+    const { permissionRequest } = this.snapshot;
+    const decide = this.permissionDecision;
+    if (!permissionRequest || !decide) return;
+    this.permissionDecision = null;
+    this.setSnapshot({ permissionRequest: { ...permissionRequest, applying: true } });
+    decide(allowed);
   }
 
   // ======= 激活编排 =======
@@ -618,7 +626,7 @@ class PluginService {
   }
 
   /** 缺少授权时请求；用户拒绝则禁用并返回 false。授权通过后持久化启用状态 */
-  private async ensureGranted(pluginId: PluginId): Promise<boolean> {
+  private async ensureGranted(pluginId: PluginId, afterSave?: () => Promise<void>): Promise<boolean> {
     const entry = this.findEntry(pluginId);
     const manifest = entry?.manifest;
     if (!manifest) throw new Error(`插件 ${pluginId} 的 manifest 无效，无法启用`);
@@ -626,12 +634,15 @@ class PluginService {
 
     const key = pluginDataKey(pluginId, entry.source);
     const missing = missingPermissions(this.preferences, manifest, key);
-    if (missing.length > 0 && !(await this.requestPermissions(manifest, missing))) {
-      await this.savePreferences(disable(this.preferences, key));
-      return false;
+    const needsConsent = missing.length > 0;
+    try {
+      const allowed = !needsConsent || await this.requestPermissions(manifest, missing);
+      await this.savePreferences(allowed ? grantAndEnable(this.preferences, manifest, key) : disable(this.preferences, key));
+      await afterSave?.();
+      return allowed;
+    } finally {
+      if (needsConsent) this.setSnapshot({ permissionRequest: null });
     }
-    await this.savePreferences(grantAndEnable(this.preferences, manifest, key));
-    return true;
   }
 
   // ======= 配置 =======
@@ -824,8 +835,8 @@ class PluginService {
         version: manifest.version,
         permissions,
       };
-      this.permissionQueue.push({ request, resolve });
-      if (this.permissionQueue.length === 1) this.setSnapshot({ permissionRequest: request });
+      this.permissionDecision = resolve;
+      this.setSnapshot({ permissionRequest: request });
     });
   }
 }

@@ -37,13 +37,15 @@ const RISK_LABELS: Record<PermissionRisk, string> = { low: '低风险', medium: 
 const RISK_ORDER: PermissionRisk[] = ['low', 'medium', 'high'];
 
 const PermissionDialog: React.FC<PermissionDialogProps> = ({ request, onAllow, onDeny }) => {
+  const { applying } = request;
   useEffect(() => {
+    if (applying) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onDeny();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onDeny]);
+  }, [applying, onDeny]);
 
   const highestRisk = request.permissions.reduce<PermissionRisk>(
     (highest, permission) =>
@@ -54,12 +56,13 @@ const PermissionDialog: React.FC<PermissionDialogProps> = ({ request, onAllow, o
   );
 
   return createPortal(
-    <div className={styles.overlay} onClick={onDeny}>
+    <div className={styles.overlay} onClick={applying ? undefined : onDeny}>
       <div
         className={`${styles.dialog} ${highestRisk === 'high' ? styles.highRisk : ''}`}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
+        aria-busy={applying}
         aria-labelledby="permission-dialog-title"
       >
         <div className={styles.header}>
@@ -76,7 +79,7 @@ const PermissionDialog: React.FC<PermissionDialogProps> = ({ request, onAllow, o
               {request.pluginName} · v{request.version}
             </p>
           </div>
-          <button className={styles.closeButton} onClick={onDeny} aria-label="关闭">
+          <button className={styles.closeButton} onClick={onDeny} disabled={applying} aria-label="关闭">
             <X size={18} />
           </button>
         </div>
@@ -111,11 +114,11 @@ const PermissionDialog: React.FC<PermissionDialogProps> = ({ request, onAllow, o
         </div>
 
         <div className={styles.footer}>
-          <button className={styles.denyButton} onClick={onDeny}>
+          <button className={styles.denyButton} onClick={onDeny} disabled={applying}>
             取消
           </button>
-          <button className={styles.allowButton} onClick={onAllow} autoFocus>
-            允许并启用
+          <button className={styles.allowButton} onClick={onAllow} disabled={applying} autoFocus>
+            {applying ? '处理中…' : '允许并启用'}
           </button>
         </div>
       </div>
