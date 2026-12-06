@@ -32,6 +32,8 @@ vi.mock('electron-updater', () => ({
 
 import { setupAutoUpdate, stopAutoUpdate } from '..';
 
+const lifecycle = { flush: vi.fn(async () => {}), quit: vi.fn(async () => {}) };
+
 beforeEach(() => {
   host.makeAppImageUpdater.mockImplementation(function () { return host.appImage; });
   host.dialog.mockResolvedValue({ response: 0 });
@@ -44,7 +46,7 @@ describe('打包应用的更新入口', () => {
     host.inferDistribution.mockResolvedValue({ target: 'appimage', inPlace: true });
     host.appImage.checkForUpdates.mockResolvedValue({ isUpdateAvailable: false, updateInfo: { version: '1.0.0' } });
 
-    await setupAutoUpdate()!.checkNow();
+    await setupAutoUpdate(lifecycle)!.checkNow();
 
     expect(host.appImage.checkForUpdates).toHaveBeenCalledTimes(1);
     expect(host.appImage.autoDownload).toBe(false);
@@ -60,7 +62,7 @@ describe('打包应用的更新入口', () => {
       assets: [{ name: `Code-Reader-1.1.0-mac-${process.arch}.dmg`, size: 1024, state: 'uploaded' }],
     }])));
 
-    await setupAutoUpdate()!.checkNow();
+    await setupAutoUpdate(lifecycle)!.checkNow();
 
     expect(host.dialog).toHaveBeenCalledWith(expect.objectContaining({ message: '发现新版本 1.1.0', buttons: ['前往下载', '稍后'] }));
     expect(host.openExternal).toHaveBeenCalledWith('https://github.com/fwx5618177/code-reader/releases/tag/v1.1.0');

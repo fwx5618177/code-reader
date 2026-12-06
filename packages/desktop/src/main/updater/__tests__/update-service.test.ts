@@ -18,7 +18,7 @@ function setup(overrides: Partial<UpdateServiceDeps> = {}, answers: number[] = [
   const updater = {
     checkForUpdates: vi.fn(async (): Promise<UpdateCheck | null> => AVAILABLE),
     downloadUpdate: vi.fn(async () => []),
-    quitAndInstall: vi.fn(),
+    quitAndInstall: vi.fn(async () => {}),
   };
   const deps: UpdateServiceDeps = {
     updater,
@@ -72,34 +72,36 @@ describe('检查结果', () => {
 });
 
 describe('能原地安装', () => {
-  it('下载并安装 → 立即重启', async () => {
-    const { service, updater, messages } = setup({}, [0, 0]);
+  it('确认后下载，完成后自动安装并重启', async () => {
+    const { service, updater, messages } = setup({}, [0]);
     await service.checkInBackground();
-    expect(messages.map((m) => m.message)).toEqual(['发现新版本 0.2.0', '新版本 0.2.0 已下载']);
+    expect(messages.map((m) => m.message)).toEqual(['发现新版本 0.2.0']);
     expect(messages[0]!.buttons).toEqual(['下载并安装', '稍后']);
     expect(updater.downloadUpdate).toHaveBeenCalledTimes(1);
     expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
   });
 
-  it('下载后选“稍后”：不重启；再次手动检查直接提示重启，不重复下载', async () => {
-    const { service, updater, messages } = setup({}, [0, 1, 0]);
+  it('下载后安装失败，再次手动检查可以重试安装，不重复下载', async () => {
+    const { service, updater, messages } = setup({}, [0, 0, 0]);
+    updater.quitAndInstall.mockRejectedValueOnce(new Error('无法保存草稿'));
     await service.checkNow();
-    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    expect(messages.at(-1)!.message).toBe('安装更新失败');
     await service.checkNow();
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
     expect(updater.downloadUpdate).toHaveBeenCalledTimes(1);
     expect(messages.at(-1)!.message).toBe('新版本 0.2.0 已下载');
-    expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
+    expect(updater.quitAndInstall).toHaveBeenCalledTimes(2);
   });
 
-  it('下载或安装失败（如签名校验不通过）时提供下载页', async () => {
+  it('下载或校验失败后可以在应用内重新检查', async () => {
     const { service, updater, messages, deps } = setup({}, [0, 0]);
     updater.downloadUpdate.mockRejectedValueOnce(
       new Error('code signature did not pass validation')
     );
     await service.checkNow();
     expect(messages[1]).toMatchObject({ type: 'warning', message: '新版本下载或安装失败' });
-    expect(deps.openExternal).toHaveBeenCalledWith('https://example.com/releases/tag/v0.2.0');
+    expect(deps.openExternal).not.toHaveBeenCalled();
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
     // 失败后可以重新检查
     updater.checkForUpdates.mockResolvedValueOnce(UP_TO_DATE);
     await service.checkNow();
@@ -191,7 +193,7 @@ describe('并发与定时', () => {
     expect(messages.at(-1)!.message).toBe('正在下载新版本');
     finish();
     await first;
-    expect(messages.at(-1)!.message).toBe('新版本 0.2.0 已下载');
+    expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
   });
 
   it('start：延迟后检查一次，之后按间隔检查；stop 后不再检查', async () => {

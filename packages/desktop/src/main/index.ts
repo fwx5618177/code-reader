@@ -43,6 +43,8 @@ import {
   cleanupFlushHandlers,
   flushBeforeClose,
   flushBeforeQuit,
+  flushWindows,
+  quitForUpdate,
 } from './flush/window-flush';
 import { currentPlatform } from './platform';
 import { createBrowserClipper } from './browser-clipper';
@@ -655,7 +657,7 @@ async function cleanup() {
 
 // 应用准备就绪时创建窗口
 app.whenReady().then(async () => {
-  const updates = setupAutoUpdate();
+  const updates = setupAutoUpdate({ flush: flushWindows, quit: quitForUpdate });
   const checkForUpdates = updates?.checkNow;
   installAppMenu(platform.id === 'mac', {
     checkForUpdates: checkForUpdates ? () => void checkForUpdates() : undefined,

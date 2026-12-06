@@ -20,7 +20,7 @@ interface ResumableUpdateOptions {
 
 // Electron 28 的 fetch 不会把手动重定向交给调用者。用原生请求获取
 // Location，让下载器逐跳校验协议并清理跨域凭据。
-export function createUpdateAssetFetch(updater: AppUpdater): UpdateFetch {
+export function createUpdateAssetFetch(updater?: AppUpdater): UpdateFetch {
   const updaterSession = session.fromPartition('electron-updater', { cache: false });
   return (url, options) => new Promise((resolve, reject) => {
     options.signal?.throwIfAborted();
@@ -39,7 +39,7 @@ export function createUpdateAssetFetch(updater: AppUpdater): UpdateFetch {
     options.signal?.addEventListener('abort', abort, { once: true });
     request.once('close', () => options.signal?.removeEventListener('abort', abort));
     request.on('error', reject);
-    request.on('login', (authInfo, callback) => updater.emit('login', authInfo, callback));
+    if (updater) request.on('login', (authInfo, callback) => updater.emit('login', authInfo, callback));
     request.once('redirect', (status, _method, location) => {
       resolve(new Response(null, { status, headers: { location } }));
       request.abort();

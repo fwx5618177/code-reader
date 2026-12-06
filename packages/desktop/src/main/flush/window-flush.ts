@@ -15,6 +15,12 @@ const coordinator = createFlushCoordinator({ timeoutMs: FLUSH_TIMEOUT_MS });
 
 /** 退出流程已完成落盘：此后窗口关闭不再重复请求 */
 let quitFlushed = false;
+let flushingQuit = false;
+let pendingUpdate: {
+  launch: () => Promise<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+} | undefined;
 
 function toTarget(window: BrowserWindow): FlushTarget {
   return {
@@ -63,20 +69,42 @@ export function flushBeforeClose(window: BrowserWindow): void {
  * 落盘期间重复触发的退出请求直接忽略，避免重入
  */
 export function flushBeforeQuit(cleanup: () => Promise<void>): void {
-  let flushing = false;
   app.on('before-quit', (event) => {
     if (quitFlushed) return;
     event.preventDefault();
-    if (flushing) return;
-    flushing = true;
+    if (flushingQuit) return;
+    flushingQuit = true;
+    const installer = pendingUpdate;
+    pendingUpdate = undefined;
     void flushWindows().then(async () => {
+      if (installer) {
+        try {
+          await installer.launch();
+          installer.resolve();
+        } catch (error) {
+          installer.reject(error);
+          return;
+        }
+      }
       try {
         await cleanup();
       } finally {
         quitFlushed = true;
         app.quit();
       }
-    }).catch(reportFailure).finally(() => { flushing = false; });
+    }).catch(error => {
+      if (installer) installer.reject(error);
+      else reportFailure(error);
+    }).finally(() => { flushingQuit = false; });
+  });
+}
+
+/** 草稿确认落盘后启动用于退出后替换安装包的进程。 */
+export async function quitForUpdate(launch: () => Promise<void>): Promise<void> {
+  if (flushingQuit || pendingUpdate) throw new Error('应用正在退出，请稍后重试。');
+  await new Promise<void>((resolve, reject) => {
+    pendingUpdate = { launch, resolve, reject };
+    app.quit();
   });
 }
 

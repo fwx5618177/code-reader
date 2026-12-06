@@ -1,14 +1,16 @@
 // ================================
 // 自动更新（electron-updater）
-// 只在打包后的应用中启用：按发行包决定走原地更新或官方 GitHub Release 下载页。
-// 流程见 update-service；能否原地安装见 code-signature
+// 打包应用按安装类型选用原生更新器或经官方摘要校验的发布包安装器。
 // ================================
 
 import { join } from 'node:path';
+import { readFile, rm } from 'node:fs/promises';
 import { app, BrowserWindow, dialog, net, shell, type MessageBoxOptions } from 'electron';
 import type { UpdateCheckResult } from 'electron-updater';
 import { detectUpdateDistribution, type ReleaseTarget } from './code-signature';
 import { checkOfficialRelease, releaseUrl } from './release-feed';
+import { findReleaseInstaller, updateFailureFile, type QuitForUpdate } from './release-installer';
+import { createReleaseUpdater } from './release-updater';
 import { retryUpdateRequest } from './update-network';
 import type { DownloadActivity } from './update-transfer';
 import { createUpdateAssetFetch, downloadUpdateWithResume } from './updater-transport';
@@ -34,12 +36,12 @@ async function loadAutoUpdater(target: ReleaseTarget) {
 }
 
 /** 首次检查时才加载 electron-updater，不拖慢启动 */
-function lazyUpdater(getTarget: () => Promise<ReleaseTarget>): Updater {
+function lazyUpdater(target: ReleaseTarget, flush: () => Promise<void>): Updater {
   let loading: ReturnType<typeof loadAutoUpdater> | null = null;
   let latest: UpdateCheckResult | null = null;
   let activeDownload: AbortController | null = null;
   let activity: DownloadActivity = {};
-  const get = () => (loading ??= getTarget().then(loadAutoUpdater));
+  const get = () => (loading ??= loadAutoUpdater(target));
   return {
     async checkForUpdates() {
       const { updater } = await get();
@@ -76,7 +78,13 @@ function lazyUpdater(getTarget: () => Promise<ReleaseTarget>): Updater {
     },
     downloadActivity: () => activity,
     pauseDownload: () => activeDownload?.abort(new UpdateDownloadPaused()),
-    quitAndInstall: () => void get().then(({ updater }) => updater.quitAndInstall()),
+    async quitAndInstall() {
+      await flush();
+      const { updater } = await get();
+      // Windows 安装包更新在原安装位置静默执行；系统仍按安装权限决定是否显示授权。
+      if (target === 'nsis') updater.quitAndInstall(true, true);
+      else updater.quitAndInstall();
+    },
   };
 }
 
@@ -103,8 +111,21 @@ async function showMessage({
   return response;
 }
 
+export interface UpdateLifecycle {
+  flush(): Promise<void>;
+  quit: QuitForUpdate;
+}
+
+async function showPreviousInstallError(): Promise<void> {
+  const path = updateFailureFile();
+  const detail = await readFile(path, 'utf8').catch(() => '');
+  if (!detail) return;
+  await rm(path, { force: true });
+  await showMessage({ type: 'warning', message: '上次更新未完成', detail: detail.trim().slice(0, 300) });
+}
+
 /** 创建更新服务；开发环境（未打包）返回 null */
-export function setupAutoUpdate(): UpdateService | null {
+export function setupAutoUpdate(lifecycle: UpdateLifecycle): UpdateService | null {
   if (!app.isPackaged) return null;
   const currentVersion = app.getVersion();
   let distribution: ReturnType<typeof detectUpdateDistribution> | undefined;
@@ -114,10 +135,31 @@ export function setupAutoUpdate(): UpdateService | null {
     resourcesPath: process.resourcesPath,
     env: process.env,
   }));
+  let selection: Promise<Updater | undefined> | undefined;
+  let active: Updater | undefined;
+  const select = () => (selection ??= getDistribution().then(async ({ target, inPlace }) => {
+    if (inPlace) return (active = lazyUpdater(target, lifecycle.flush));
+    const installer = await findReleaseInstaller(target, app.getPath('exe'), lifecycle.quit, lifecycle.flush);
+    if (installer) return (active = createReleaseUpdater(currentVersion, target, app.getPath('userData'), installer));
+    return undefined;
+  }).catch(error => {
+    selection = undefined;
+    throw error;
+  }));
+  const requireUpdater = () => {
+    if (!active) throw new Error('当前安装方式没有可用的更新器。');
+    return active;
+  };
   service = createUpdateService({
-    updater: lazyUpdater(async () => (await getDistribution()).target),
+    updater: {
+      checkForUpdates: () => requireUpdater().checkForUpdates(),
+      downloadUpdate: () => requireUpdater().downloadUpdate(),
+      downloadActivity: () => active?.downloadActivity?.() ?? {},
+      pauseDownload: () => active?.pauseDownload?.(),
+      quitAndInstall: () => requireUpdater().quitAndInstall(),
+    },
     currentVersion,
-    canInstallInPlace: async () => (await getDistribution()).inPlace,
+    canInstallInPlace: async () => Boolean(await select()),
     checkForRelease: async () => {
       const { target } = await getDistribution();
       return retryUpdateRequest(() => checkOfficialRelease(
@@ -128,6 +170,7 @@ export function setupAutoUpdate(): UpdateService | null {
     openExternal: (url) => shell.openExternal(url),
     releaseUrl,
   });
+  void showPreviousInstallError().catch(error => console.warn('[Updater] 无法读取安装结果:', error));
   return service;
 }
 

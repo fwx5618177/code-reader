@@ -12,6 +12,17 @@ const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\
 const APPIMAGE_SUFFIX = 'linux-x86_64.AppImage';
 const DEB_SUFFIX = 'linux-amd64.deb';
 
+export interface OfficialUpdateAsset {
+  name: string;
+  size: number;
+  sha256: string;
+  url: string;
+}
+
+export interface OfficialUpdateCheck extends UpdateCheck {
+  asset?: OfficialUpdateAsset;
+}
+
 function channelOf(version: string): { prerelease: string | undefined } | null {
   const match = VERSION.exec(version);
   if (!match || match[0] !== version) return null;
@@ -46,21 +57,31 @@ function isEligibleChannel(current: string | undefined, candidate: string | unde
   return current === 'beta' && candidate === undefined;
 }
 
-function compatibleVersion(entry: unknown, channel: string | undefined, suffixes: readonly string[]): string | null {
-  if (typeof entry !== 'object' || entry === null) return null;
+function compatibleRelease(
+  entry: unknown, channel: string | undefined, suffixes: readonly string[], requireDigest: boolean,
+): { version: string; asset?: OfficialUpdateAsset } | undefined {
+  if (typeof entry !== 'object' || entry === null) return;
   const { tag_name: tag, draft, prerelease, assets } = entry as Record<string, unknown>;
-  if (draft !== false || typeof tag !== 'string' || !tag.startsWith('v') || !Array.isArray(assets)) return null;
+  if (draft !== false || typeof tag !== 'string' || !tag.startsWith('v') || !Array.isArray(assets)) return;
 
   const version = tag.slice(1);
   const parsed = channelOf(version);
-  if (!parsed || prerelease !== Boolean(parsed.prerelease) || !isEligibleChannel(channel, parsed.prerelease)) return null;
-  const names = new Set(suffixes.map((suffix) => `Code-Reader-${version}-${suffix}`));
-  const hasInstaller = assets.some((asset: unknown) => {
-    if (typeof asset !== 'object' || asset === null) return false;
-    const { name, size, state } = asset as Record<string, unknown>;
-    return typeof name === 'string' && names.has(name) && typeof size === 'number' && size > 0 && state === 'uploaded';
-  });
-  return hasInstaller ? version : null;
+  if (!parsed || prerelease !== Boolean(parsed.prerelease) || !isEligibleChannel(channel, parsed.prerelease)) return;
+  for (const suffix of suffixes) {
+    const name = `Code-Reader-${version}-${suffix}`;
+    const candidate: unknown = assets.find((item: unknown) =>
+      typeof item === 'object' && item !== null && 'name' in item && item.name === name,
+    );
+    if (!candidate || typeof candidate !== 'object') continue;
+    const { size, state, digest } = candidate as Record<string, unknown>;
+    if (state !== 'uploaded' || typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0) continue;
+    if (!requireDigest) return { version };
+    const sha256 = typeof digest === 'string' ? /^sha256:([a-f0-9]{64})$/.exec(digest)?.[1] : undefined;
+    if (!sha256) return { version };
+    const url = `${RELEASES}/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+    return { version, asset: { name, size, sha256, url } };
+  }
+  return undefined;
 }
 
 /** 只查询官方仓库的公开列表，根据当前版本、发行包和架构筛选可下载的新版。 */
@@ -69,11 +90,13 @@ export async function checkOfficialRelease(
   target: ReleaseTarget,
   arch: string,
   get: (url: string, options: RequestInit) => Promise<Response>,
-): Promise<UpdateCheck> {
+  requireDigest = false,
+): Promise<OfficialUpdateCheck> {
   const current = channelOf(currentVersion);
   if (!current) throw new Error('当前版本号无效');
-  const suffixes = targetSuffixes(target, arch);
+  const suffixes = targetSuffixes(target, arch).filter(suffix => !requireDigest || !suffix.endsWith('.dmg'));
   let newest = currentVersion;
+  let asset: OfficialUpdateAsset | undefined;
   if (suffixes.length > 0) {
     const signal = AbortSignal.timeout(15_000);
     for (let page = 1; ; page++) {
@@ -86,12 +109,15 @@ export async function checkOfficialRelease(
       const releases: unknown = await response.json();
       if (!Array.isArray(releases)) throw new Error('官方发行记录格式无效');
       for (const entry of releases) {
-        const candidate = compatibleVersion(entry, current.prerelease, suffixes);
-        if (candidate && compareVersions(candidate, newest) > 0) newest = candidate;
+        const candidate = compatibleRelease(entry, current.prerelease, suffixes, requireDigest);
+        if (candidate && compareVersions(candidate.version, newest) > 0) {
+          newest = candidate.version;
+          asset = candidate.asset;
+        }
       }
       // 只读取是否有后续页，继续请求本应用指定的官方 URL。
       if (!response.headers.get('link')?.includes('rel="next"')) break;
     }
   }
-  return { isUpdateAvailable: newest !== currentVersion, updateInfo: { version: newest } };
+  return { isUpdateAvailable: newest !== currentVersion, updateInfo: { version: newest }, ...(asset && { asset }) };
 }

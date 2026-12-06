@@ -1,8 +1,8 @@
 // ================================
 // 应用更新流程（与 Electron 无关，便于测试）
 // 启动后延迟检查一次，之后定期检查；菜单“帮助 → 检查更新…”手动检查。
-// - 能原地安装：询问 → 后台下载（可暂停）→ 提示重启安装，选“稍后”则退出时安装
-// - 其他发行包：独立查询 GitHub Release，并引导到对应版本下载页
+// - 能原地安装：确认后后台下载（可暂停），完成后保存并重启安装。
+// - 未识别的发行方式：独立查询 GitHub Release，展示相应发布页。
 // 自动检查只在发现新版本时打扰用户，同一版本选过“稍后”后本次运行不再提示；手动检查总是给出结果
 // ================================
 
@@ -20,7 +20,7 @@ export interface Updater {
   downloadUpdate(): Promise<unknown>;
   downloadActivity?(): DownloadActivity;
   pauseDownload?(): void;
-  quitAndInstall(): void;
+  quitAndInstall(): void | Promise<void>;
 }
 
 export class UpdateDownloadPaused extends Error {
@@ -68,7 +68,7 @@ export interface UpdateService {
 export const DEFAULT_INITIAL_DELAY_MS = 10_000;
 export const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
-type Phase = 'idle' | 'checking' | 'downloading' | 'downloaded';
+type Phase = 'idle' | 'checking' | 'downloading' | 'downloaded' | 'installing';
 
 /** electron-updater 的错误信息可能带整段响应内容，对话框里只显示开头 */
 function describeError(error: unknown): string {
@@ -94,14 +94,17 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
     }
   }
 
-  async function promptRestart(version: string): Promise<void> {
-    const choice = await showMessage({
-      type: 'info',
-      message: `新版本 ${version} 已下载`,
-      detail: '重启应用即可完成安装；选择“稍后”会在退出应用时自动安装。',
-      buttons: ['立即重启', '稍后'],
-    });
-    if (choice === 0) updater.quitAndInstall();
+  async function installDownloaded(): Promise<void> {
+    phase = 'installing';
+    try {
+      await updater.quitAndInstall();
+    } catch (error) {
+      log.warn('[Updater] 安装更新失败:', error);
+      await showMessage({ type: 'error', message: '安装更新失败', detail: describeError(error) });
+    } finally {
+      // 退出被未保存的草稿阻止时，还能从更新入口继续安装。
+      phase = 'downloaded';
+    }
   }
 
   async function offerDownloadPage(version: string): Promise<void> {
@@ -123,8 +126,8 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
       type: 'info',
       message: `发现新版本 ${version}`,
       detail: resuming
-        ? '继续下载后会复用已经保存的数据。完成后提示重启安装。'
-        : `当前版本 ${currentVersion}。新版本在后台下载，完成后提示重启安装。`,
+        ? '继续下载后会复用已经保存的数据。下载和校验完成后将保存草稿并安装更新。'
+        : `当前版本 ${currentVersion}。新版本会在后台下载，校验通过后保存草稿并重启安装。`,
       buttons: [resuming ? '继续下载' : '下载并安装', '稍后'],
     });
     if (choice !== 0) {
@@ -150,19 +153,18 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
             message: '新版本下载或安装失败',
             detail: canResume
               ? `${describeError(error)}\n网络恢复后可继续下载，已下载的数据会保留。`
-              : `${describeError(error)}\n可以前往下载页手动安装新版本。`,
-            buttons: canResume ? ['继续下载', '前往下载', '关闭'] : ['前往下载', '关闭'],
+              : `${describeError(error)}\n可以重新检查更新并重试。`,
+            buttons: canResume ? ['继续下载', '关闭'] : ['关闭'],
           });
           if (canResume && next === 0) continue;
           if (canResume) pausedVersion = version;
-          if (next === (canResume ? 1 : 0)) await openDownloadPage(version);
           return;
         }
       }
       phase = 'downloaded';
       downloadedVersion = version;
       pausedVersion = '';
-      await promptRestart(version);
+      await installDownloaded();
     } finally {
       if (phase === 'downloading') phase = 'idle';
     }
@@ -173,7 +175,7 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
     const progress = percent !== undefined ? `已下载 ${Math.floor(percent)}%。` : '';
     const detail = retryInMs
       ? `${progress}网络中断，正在等待重试。`
-      : `${progress}下载完成后会提示重启安装。`;
+      : `${progress}校验通过后会保存草稿并重启安装。`;
     const choice = await showMessage({
       type: 'info',
       message: '正在下载新版本',
@@ -191,8 +193,16 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
       }
       return;
     }
+    if (phase === 'installing') {
+      if (manual) await showMessage({ type: 'info', message: '正在安装更新…' });
+      return;
+    }
     if (phase === 'downloaded') {
-      if (manual) await promptRestart(downloadedVersion);
+      if (manual && await showMessage({
+        type: 'info',
+        message: `新版本 ${downloadedVersion} 已下载`,
+        buttons: ['安装并重启', '稍后'],
+      }) === 0) await installDownloaded();
       return;
     }
 
