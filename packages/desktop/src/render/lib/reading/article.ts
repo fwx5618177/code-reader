@@ -70,7 +70,7 @@ export function resolveArticle(
 ): ArticleSource | null {
   if (item.type === 'note' && isStructuredFile(item.title)) return null;
   if (!item.content || !item.content.trim()) return null;
-  if (item.filePath && documentFormat({ name: item.filePath, type: item.mimeType })) return null;
+  if (item.type !== 'note' && item.filePath && documentFormat({ name: item.filePath, type: item.mimeType })) return null;
   const format: ContentFormat =
     item.type === 'note' && /\.txt$/i.test(item.title) ? 'plain' : 'markdown';
   return { content: item.content, format };

@@ -21,15 +21,18 @@ import {
 } from 'lucide-react';
 import type { QuickInputType } from '../../types/knowledge';
 import { isSingleWebUrl } from '../../lib/knowledge/web-clip';
+import { imageFilesOf, isImageFile } from '../../lib/knowledge/note-images';
+import { ipcErrorMessage } from '../../lib/utils/ipc-error';
 import { useRecordingWaveform } from './useRecordingWaveform';
 import styles from './QuickInput.module.scss';
 
 interface QuickInputProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (data: QuickInputData) => void;
+  onSubmit: (data: QuickInputData) => void | Promise<void>;
   /** 打开时的初始输入模式 */
   initialMode?: QuickInputType;
+  initialImages?: readonly File[];
 }
 
 export interface QuickInputData {
@@ -58,8 +61,8 @@ const inputTypes: InputTypeOption[] = [
   {
     type: 'text',
     icon: <Type size={16} />,
-    label: '文字',
-    placeholder: '快速记录想法...',
+    label: '图文',
+    placeholder: '写点什么，也可以拖入或粘贴图片…',
   },
   {
     type: 'voice',
@@ -87,11 +90,23 @@ const inputTypes: InputTypeOption[] = [
   },
 ];
 
+function ImageThumbnail({ file }: { file: File }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!URL.createObjectURL) return;
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+  return url ? <img className={styles.attachmentImage} src={url} alt={file.name} /> : null;
+}
+
 const QuickInput: React.FC<QuickInputProps> = ({
   isOpen,
   onClose,
   onSubmit,
   initialMode = 'text',
+  initialImages,
 }) => {
   const [inputType, setInputType] = useState<QuickInputType>(initialMode);
   const [content, setContent] = useState('');
@@ -106,9 +121,11 @@ const QuickInput: React.FC<QuickInputProps> = ({
   /** 录音中的麦克风音频流，用于绘制实时波形；停止录音后为 null */
   const [recordingStream, setRecordingStream] = useState<MediaStream | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
   const [showTagInput, setShowTagInput] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const saving = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recordingTimerRef = useRef<NodeJS.Timeout | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -163,30 +180,19 @@ const QuickInput: React.FC<QuickInputProps> = ({
     }
   }, [isOpen, initialMode]);
 
+  useEffect(() => {
+    if (isOpen && initialImages?.length) setAttachments([...initialImages]);
+  }, [isOpen, initialImages]);
+
   // 卸载时释放麦克风与定时器
   useEffect(() => discardRecording, [discardRecording]);
-
-  // ESC 关闭
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
-        onClose();
-      }
-      // Cmd/Ctrl + Enter 提交
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && isOpen) {
-        handleSubmit();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, content]);
 
   // 重置表单
   const resetForm = useCallback(() => {
     setContent('');
     setTitle('');
     setTags([]);
+    setSubmitError('');
     setTagInput('');
     setAttachments([]);
     setRecordingDurations(new Map());
@@ -205,10 +211,11 @@ const QuickInput: React.FC<QuickInputProps> = ({
   }, [isOpen, discardRecording, resetForm]);
 
   // 提交
-  const handleSubmit = async () => {
-    if (!content.trim() && attachments.length === 0) return;
-
+  const handleSubmit = useCallback(async () => {
+    if (saving.current || (!content.trim() && attachments.length === 0)) return;
+    saving.current = true;
     setIsSubmitting(true);
+    setSubmitError('');
 
     try {
       const data: QuickInputData = {
@@ -225,11 +232,29 @@ const QuickInput: React.FC<QuickInputProps> = ({
       resetForm();
       onClose();
     } catch (error) {
-      console.error('提交失败:', error);
+      setSubmitError(`保存失败：${ipcErrorMessage(error)}`);
     } finally {
+      saving.current = false;
       setIsSubmitting(false);
     }
-  };
+  }, [attachments, content, inputType, onClose, onSubmit, recordingDurations, resetForm, tags, title]);
+
+  const requestClose = useCallback(() => {
+    if (!saving.current) onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') requestClose();
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        void handleSubmit();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, handleSubmit, requestClose]);
 
   // 开始录音
   const startRecording = async () => {
@@ -321,22 +346,17 @@ const QuickInput: React.FC<QuickInputProps> = ({
     }
   };
 
-  // 处理粘贴：图片切换到图片模式；在空的文字输入中粘贴单个网址时切换到网址模式（保存时自动剪藏）
+  // 图片与当前正文一起保存；只有单独的链接才进入网页剪藏。
   const handlePaste = (e: React.ClipboardEvent) => {
+    const images = imageFilesOf(e.clipboardData);
+    if (images.length) {
+      if (e.target !== textareaRef.current || !e.clipboardData.getData('text/plain')) e.preventDefault();
+      e.stopPropagation();
+      setAttachments(prev => [...prev, ...images]);
+      return;
+    }
     if (inputType === 'text' && !content.trim() && isSingleWebUrl(e.clipboardData.getData('text/plain'))) {
       setInputType('url');
-    }
-    const items = Array.from(e.clipboardData.items);
-    for (const item of items) {
-      if (item.type.startsWith('image/')) {
-        const file = item.getAsFile();
-        if (file) {
-          setAttachments((prev) => [...prev, file]);
-          if (inputType !== 'image') {
-            setInputType('image');
-          }
-        }
-      }
     }
   };
 
@@ -377,12 +397,12 @@ const QuickInput: React.FC<QuickInputProps> = ({
     .join(' ');
 
   return (
-    <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+    <div className={styles.overlay} onClick={requestClose}>
+      <div className={styles.modal} role="dialog" aria-modal="true" aria-label="快速输入" onClick={(e) => e.stopPropagation()}>
         {/* 头部 */}
         <div className={styles.header}>
           <h2>快速输入</h2>
-          <button className={styles.closeButton} onClick={onClose}>
+          <button className={styles.closeButton} onClick={requestClose} disabled={isSubmitting} aria-label="关闭">
             <X size={18} />
           </button>
         </div>
@@ -465,11 +485,13 @@ const QuickInput: React.FC<QuickInputProps> = ({
             <div className={styles.attachmentsPreview}>
               {attachments.map((file, index) => (
                 <div key={index} className={styles.attachmentItem}>
+                  {isImageFile(file) && <ImageThumbnail file={file} />}
                   <span className={styles.attachmentName}>{file.name}</span>
                   <span className={styles.attachmentSize}>{(file.size / 1024).toFixed(1)} KB</span>
                   <button
                     className={styles.removeAttachment}
                     onClick={() => removeAttachment(index)}
+                    aria-label={`移除 ${file.name}`}
                   >
                     <Trash2 size={12} />
                   </button>
@@ -477,6 +499,7 @@ const QuickInput: React.FC<QuickInputProps> = ({
               ))}
             </div>
           )}
+          {submitError && <p className={styles.submitError} role="alert">{submitError}</p>}
 
           {/* 标签 */}
           <div className={styles.tagsSection}>

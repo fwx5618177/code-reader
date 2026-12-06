@@ -17,6 +17,7 @@ import type { UseKnowledgeBaseReturn } from '../../lib/knowledge/useKnowledgeBas
 import type { LinkIndex, RelatedLink } from '../../lib/links/link-index';
 import { isWritingDocument } from '../../lib/documents/constants';
 import { isReadableItem } from '../../lib/knowledge/open-target';
+import { imageFilesOf, isInlineNoteImage } from '../../lib/knowledge/note-images';
 import KnowledgeGraph, { type KnowledgeGraphMode } from '../KnowledgeGraph';
 import ResizablePanel from '../ResizablePanel';
 import { PANELS } from '../../lib/layout/panel-sizes';
@@ -65,6 +66,7 @@ export interface KnowledgeWorkspaceProps {
   onRenameItem: (id: string, title: string) => Promise<void>;
   /** 打开快速输入 */
   onQuickCapture: () => void;
+  onCollectImages?: (images: File[], targetId?: string) => void;
   onImportFiles: () => void;
   onOpenGuide: () => void;
   onBrowserClipper?: () => void;
@@ -75,7 +77,7 @@ export interface KnowledgeWorkspaceProps {
   filters: ItemFilters;
   onFiltersChange: Dispatch<SetStateAction<ItemFilters>>;
   /** 外部请求显示某条目详情：选中并打开详情面板（每个请求对象只执行一次） */
-  detailsRequest?: { id: string } | null;
+  detailsRequest?: { id: string; content?: boolean } | null;
   viewRequest?: { view: WorkspaceView; graphMode?: KnowledgeGraphMode; prefs?: WorkspacePrefs;
     graphBookmark?: Extract<BookmarkTarget, { kind: 'graph' }> };
   onLayoutChange?: (layout: KnowledgeLayout) => void;
@@ -97,6 +99,7 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
   onCreateNote,
   onRenameItem,
   onQuickCapture,
+  onCollectImages,
   onImportFiles,
   onOpenGuide,
   onBrowserClipper,
@@ -109,6 +112,7 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
   onLayoutChange,
 }) => {
   const [view, setView] = useState<WorkspaceView>('items');
+  const [contentRequest, setContentRequest] = useState<{ id: string }>();
   const [prefs, setPrefs] = useState<WorkspacePrefs>(loadPrefs);
   const [graphMode, setGraphMode] = useState<KnowledgeGraphMode>('global');
   const [graphBookmark, setGraphBookmark] = useState<KnowledgeWorkspaceProps['viewRequest']>();
@@ -139,6 +143,7 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
   const tagById = useMemo(() => new Map(kb.tags.map((tag) => [tag.id, tag])), [kb.tags]);
   const tagNameById = useMemo(() => new Map(kb.tags.map((tag) => [tag.id, tag.name])), [kb.tags]);
   const itemsById = useMemo(() => new Map(kb.items.map((item) => [item.id, item])), [kb.items]);
+  const visibleItems = useMemo(() => kb.items.filter(item => !isInlineNoteImage(item)), [kb.items]);
 
   // 标签被合并后，已不存在的标签从筛选中移除
   useEffect(() => {
@@ -163,8 +168,8 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
 
   const { folderId, rules } = scope;
   const scoped = useMemo(
-    () => filterByScope(kb.items, { folderId, rules }),
-    [kb.items, folderId, rules]
+    () => filterByScope(visibleItems, { folderId, rules }),
+    [visibleItems, folderId, rules]
   );
 
   // 搜索词延迟应用，输入时不被大列表的重新筛选阻塞
@@ -186,18 +191,24 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
   );
 
   const selectedItem = selectedItemId ? itemsById.get(selectedItemId) : undefined;
-  const hasItems = kb.items.length > 0;
+  const hasItems = visibleItems.length > 0;
+
+  useEffect(() => {
+    if (!onCollectImages) return;
+    const paste = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || !event.clipboardData ||
+          (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) ||
+          document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      const images = imageFilesOf(event.clipboardData);
+      if (!images.length) return;
+      event.preventDefault();
+      onCollectImages(images, selectedItemId);
+    };
+    window.addEventListener('paste', paste);
+    return () => window.removeEventListener('paste', paste);
+  }, [onCollectImages, selectedItemId]);
 
   // ---------- 交互 ----------
-
-  /** Enter / 双击打开条目：写作文档进入写作，可阅读条目进入阅读 */
-  const handleOpen = useCallback(
-    (item: KnowledgeItem) => {
-      if (isWritingDocument(item)) onOpenInWriting(item.id);
-      else if (isReadableItem(item)) onOpenInReading(item.id);
-    },
-    [onOpenInWriting, onOpenInReading]
-  );
 
   const handleToggleFavorite = useCallback(
     (item: KnowledgeItem) => {
@@ -226,10 +237,33 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
     [onSelectItem, updatePrefs]
   );
 
+  /** Enter / 双击打开条目：图片等附件在详情中查看。 */
+  const handleOpen = useCallback(
+    (item: KnowledgeItem) => {
+      if (isWritingDocument(item)) onOpenInWriting(item.id);
+      else if (item.type === 'image') {
+        showDetails(item.id);
+        setContentRequest({ id: item.id });
+      }
+      else if (isReadableItem(item)) onOpenInReading(item.id);
+      else showDetails(item.id);
+    },
+    [onOpenInWriting, onOpenInReading, showDetails]
+  );
+
+  const handleSelect = useCallback((id: string) => {
+    if (itemsById.get(id)?.type === 'image') showDetails(id);
+    else onSelectItem(id);
+  }, [itemsById, onSelectItem, showDetails]);
+
   useEffect(() => {
     if (!detailsRequest || handledDetailsRequests.has(detailsRequest)) return;
     handledDetailsRequests.add(detailsRequest);
     showDetails(detailsRequest.id);
+    if (detailsRequest.content) {
+      setView('items');
+      setContentRequest(detailsRequest);
+    }
   }, [detailsRequest, showDetails]);
 
   // ---------- 渲染 ----------
@@ -252,7 +286,7 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
         layout={prefs.layout}
         timeField={prefs.sort === 'created' ? 'createdAt' : 'updatedAt'}
         selectedId={selectedItemId}
-        onSelect={onSelectItem}
+        onSelect={handleSelect}
         onOpen={handleOpen}
         onToggleFavorite={handleToggleFavorite}
         tagById={tagById}
@@ -287,7 +321,23 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
         onOpenSettings={onOpenSettings}
       />
 
-      <div className={styles.content}>
+      <div
+        className={styles.content}
+        onDragOver={onCollectImages && (event => {
+          if (!event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+        })}
+        onDrop={onCollectImages && (event => {
+          if (!event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          const images = imageFilesOf(event.dataTransfer);
+          const target = event.target instanceof Element
+            ? event.target.closest<HTMLElement>('[data-knowledge-item]')?.dataset.knowledgeItem
+            : undefined;
+          if (images.length) onCollectImages(images, target ?? selectedItemId);
+        })}
+      >
         <main className={styles.main}>
           {kb.error && <LoadError message={kb.error} onRetry={() => void kb.reload()} />}
           {view === 'items' && renderStream()}
@@ -320,6 +370,7 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
           <ResizablePanel spec={PANELS.inspector} side="right" label="调整详情面板宽度">
             <Inspector
               item={selectedItem}
+              contentRequest={contentRequest}
               kb={kb}
               activity={selectedItem ? activityByItem.get(selectedItem.id) : undefined}
               linkIndex={linkIndex}

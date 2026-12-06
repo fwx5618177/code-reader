@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useReducer, useRef } from 'react';
 import Layout from './components/Layout';
 import QuickInput, { QuickInputData } from './components/QuickInput';
+import { appendImageEmbeds, importNoteImages, isImageFile } from './lib/knowledge/note-images';
 import { BrowserClipperInbox } from './components/BrowserClipperInbox';
 import { useBrowserClips } from './components/BrowserClipperInbox/use-browser-clips';
 import { useWorkspaces } from './components/WorkspaceSelector/workspace-ui';
@@ -179,6 +180,8 @@ const App: React.FC = () => {
   const [bookmarks, setBookmarks] = useState<{ scope: string; seed?: BookmarkTarget }>();
   const [bookmarkedQuery, setBookmarkedQuery] = useState<{ query: string; display?: BookmarkSearchDisplay }>();
   const [knowledgeLayout, setKnowledgeLayout] = useState<KnowledgeLayout>(() => ({ view: 'items', graphMode: 'global', prefs: loadPrefs() }));
+  const [knowledgeDetailsRequest, setKnowledgeDetailsRequest] = useState<{ id: string; content?: boolean } | null>(null);
+  const [quickImages, setQuickImages] = useState<File[]>();
   const [knowledgeViewRequest, setKnowledgeViewRequest] = useState<{ view: KnowledgeLayout['view']; prefs?: KnowledgeLayout['prefs'];
     graphMode?: KnowledgeLayout['graphMode']; graphBookmark?: Extract<BookmarkTarget, { kind: 'graph' }> }>();
   const [openLayoutsFor, setOpenLayoutsFor] = useState<string>();
@@ -743,27 +746,55 @@ const App: React.FC = () => {
   // 处理快速输入提交：写入知识库并提交 Agent 处理
   const handleQuickInputSubmit = useCallback(
     async (data: QuickInputData) => {
-      try {
-        const { item, processing, warning } = await captureQuickInput(data);
-        dispatch({ type: 'TOGGLE_QUICK_INPUT', payload: false });
-        await kb.reload();
-        setSelectedKnowledgeItemId(item.id);
-        if (warning) {
-          setNotice(warning);
-        } else if (processing === 'no-provider') {
-          setNotice('已保存。尚未配置 AI 服务商，摘要与标签不会自动生成（设置 → AI 服务）');
-        } else if (processing === 'submitted') {
-          setNotice('已保存，AI 正在后台整理…');
-        } else {
-          setNotice('已保存');
-        }
-      } catch (error) {
-        console.error('保存快速输入失败:', error);
-        setNotice(`保存失败：${error instanceof Error ? error.message : String(error)}`);
+      const folderId = data.folderId ?? (appState.mode === 'knowledge'
+        ? kb.folders.find(folder => folder.id === selectedFolderId)?.id
+        : undefined);
+      const { item, processing, warning } = await captureQuickInput({ ...data, folderId });
+      await kb.reload();
+      setSelectedKnowledgeItemId(item.id);
+      if (appState.mode === 'knowledge' && (item.type === 'image' || (item.type === 'note' && data.attachments?.some(isImageFile)))) {
+        setKnowledgeDetailsRequest({ id: item.id, content: true });
+      }
+      if (warning) {
+        setNotice(warning);
+      } else if (processing === 'no-provider') {
+        setNotice('已保存。尚未配置 AI 服务商，摘要与标签不会自动生成（设置 → AI 服务）');
+      } else if (processing === 'submitted') {
+        setNotice('已保存，AI 正在后台整理…');
+      } else {
+        setNotice('已保存');
       }
     },
-    [kb.reload]
+    [appState.mode, kb.folders, kb.reload, selectedFolderId]
   );
+
+  const imageImports = useRef(Promise.resolve());
+  const openImageCapture = useCallback((images: File[], targetId?: string) => {
+    const target = targetId && kb.items.find(item => item.id === targetId);
+    if (layoutScope && target && isWritingDocument(target) && !target.filePath && getFileTypeId(target.title) === 'markdown') {
+      setNotice('正在添加图片…');
+      imageImports.current = imageImports.current.then(async () => {
+        const paths = await importNoteImages(images, layoutScope);
+        await flushAll({ strict: true, documentId: target.id });
+        const item = await knowledgeRepository.getById(target.id);
+        if (!item || !isWritingDocument(item) || item.filePath || getFileTypeId(item.title) !== 'markdown') {
+          throw new Error('这篇 Markdown 笔记已移动或删除。');
+        }
+        const content = item.content ?? '';
+        await knowledgeRepository.update(item.id, { content: appendImageEmbeds(content, paths) }, content,
+          { expectedWorkspaceId: layoutScope, expectedNoteTitle: item.title });
+        await refreshAfterSync([item.id]);
+        setKnowledgeDetailsRequest({ id: item.id, content: true });
+        setNotice(`已添加 ${paths.length} 张图片`);
+      }).catch(error => setNotice(`图片未添加：${ipcErrorMessage(error)}`));
+      return;
+    }
+    setQuickImages(images);
+    dispatch({ type: 'OPEN_QUICK_INPUT', payload: 'text' });
+  }, [kb.items, layoutScope]);
+  useEffect(() => {
+    if (!appState.quickInputOpen) setQuickImages(undefined);
+  }, [appState.quickInputOpen]);
 
   // Mode switch handler
   const handleModeChange = useCallback((mode: AppMode) => {
@@ -1483,7 +1514,6 @@ const App: React.FC = () => {
   );
 
   /** 侧栏请求在知识库工作区中显示某条目详情（工作区选中条目并重新打开已关闭的详情面板） */
-  const [knowledgeDetailsRequest, setKnowledgeDetailsRequest] = useState<{ id: string } | null>(null);
   const openKnowledgeDetails = useCallback((id: string) => setKnowledgeDetailsRequest({ id }), []);
 
   /** 侧栏「章节」「书签」面板由阅读视图渲染到挂载点 */
@@ -1842,6 +1872,7 @@ const App: React.FC = () => {
               onCreateNote={(title) => void createNoteFromLink(title)}
               onRenameItem={handleRenameItem}
               onQuickCapture={() => dispatch({ type: 'OPEN_QUICK_INPUT', payload: 'text' })}
+              onCollectImages={appState.quickInputOpen || appState.settingsOpen ? undefined : openImageCapture}
               onImportFiles={() => dispatch({ type: 'OPEN_QUICK_INPUT', payload: 'file' })}
               onOpenGuide={handleOpenUserGuide}
               onBrowserClipper={() => { browserClips.refresh(); setBrowserClipperOpen(true); }}
@@ -2201,6 +2232,7 @@ const App: React.FC = () => {
         onClose={() => dispatch({ type: 'TOGGLE_QUICK_INPUT', payload: false })}
         onSubmit={handleQuickInputSubmit}
         initialMode={appState.quickInputMode}
+        initialImages={quickImages}
       />
 
       {browserClipperOpen && <BrowserClipperInbox items={browserClips.items} listError={browserClips.error}

@@ -87,6 +87,7 @@ import { createMathInlineView, createMathBlockView } from './MathNodeView';
 import { createListItemView } from './ListItemView';
 import { createWikiEmbedView } from './WikiEmbedView';
 import { createMediaImageView } from './MediaImageView';
+import { createNoteImageInput } from './note-image-input';
 import { insertMarkdown, markdownSelection } from './plugin-markdown';
 import { DocumentPreview } from './DocumentPreview';
 import { LatexEditor } from './LatexEditor';
@@ -734,6 +735,7 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
   // - This is how VS Code, Notion, and other mature editors handle it
   //
   const [localTitle, setLocalTitle] = useState(options.title || '');
+  const [imageError, setImageError] = useState('');
   const lastSyncedDocIdRef = useRef<string | null>(null);
 
   // Get document ID from initialContent hash (stable identifier for the document)
@@ -945,6 +947,7 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
     // → 表格/列表/格式快捷键 → 基础快捷键 → 历史与光标
     const plugins: Plugin[] = [
       autocompletePlugin,
+      ...(isMarkdown && documentId ? [createNoteImageInput(setImageError)] : []),
       ...(isMarkdown ? createEditorPlugins(schema) : []),
       ...(isMarkdown ? [createTableKeymap(schema), createBlockKeymap()] : []),
       createKeymap(schema),
@@ -1712,6 +1715,7 @@ const RichEditorInner: React.FC<RichEditorProps> = ({
       )}
 
       {/* Editor Content */}
+      {imageError && <p className={styles.imageInputError} role="alert">{imageError}</p>}
       <div className={styles.content} data-page-preview-source={documentId}>
         {/* LaTeX 文件使用专门的编辑器 */}
         {isTexFile ? (

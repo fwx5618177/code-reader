@@ -5,6 +5,7 @@
 
 import type { KnowledgeItemType } from './knowledge';
 import type { MarketPackageSelection } from '../../main/plugins/market';
+import type { NoteImageInput } from '../../shared/note-images';
 import type { BrowserClipReceipt, BrowserClipSummary, BrowserClipperStatus } from '../../shared/browser-clipper';
 import type { PluginMarketMetadata } from '../../shared/plugin-market';
 import type { SyncHubBookmarks, SyncHubCommand, SyncHubResult } from '@code-reader/vault-sync/hub';
@@ -1051,6 +1052,7 @@ interface ElectronAPI {
   workspace: {
     list: () => Promise<WorkspaceInfo[]>;
     getCurrent: () => Promise<WorkspaceInfo>;
+    saveNoteImages: (workspaceId: string, images: NoteImageInput[]) => Promise<string[]>;
     create: (input: WorkspaceInput) => Promise<WorkspaceInfo>;
     openFolder: () => Promise<WorkspaceInfo | null>;
     listObsidianProfiles: (id: string) => Promise<string[]>;

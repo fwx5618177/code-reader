@@ -22,6 +22,7 @@ import { durationMetadata } from './recording-metadata';
 import { ipcErrorMessage } from '../utils/ipc-error';
 import { getEditorManager } from '../core';
 import { syncFolderNoteProperties } from './front-matter-tags';
+import { imageEmbeds, importNoteImages, isImageFile } from './note-images';
 
 let readyPromise: Promise<void> | null = null;
 
@@ -191,7 +192,7 @@ export async function requestProcessing(item: KnowledgeItem, expectedWorkspaceId
 /** 快速收集结果 */
 export interface CaptureResult {
   item: KnowledgeItem;
-  processing: ProcessingRequestResult;
+  processing: ProcessingRequestResult | 'failed';
   /** 已保存但有部分处理未成功（如剪藏失败改存书签），需要告知用户 */
   warning?: string;
 }
@@ -256,15 +257,22 @@ async function saveClipImages(clip: WebClip, title: string, folderId?: string): 
 export async function captureQuickInput(data: QuickInputData): Promise<CaptureResult> {
   await ensureKnowledgeReady();
 
-  const attachment = data.attachments?.[0];
+  const images = data.type === 'text' ? data.attachments?.filter(isImageFile) ?? [] : [];
+  const workspace = images.length ? await workspaceService.getCurrent() : undefined;
+  const workspaceId = workspace?.id;
+  const pictureTargets = images.length ? await importNoteImages(images, workspaceId) : [];
+  const attachment = images.length ? data.attachments?.find(file => !isImageFile(file)) : data.attachments?.[0];
   const clipped = data.type === 'url' && data.sourceUrl ? await clipUrl(data.sourceUrl) : null;
   const webClip = clipped && 'clip' in clipped ? clipped.clip : undefined;
-  const type = webClip ? 'webpage' : resolveType(data, attachment);
+  const type = webClip ? 'webpage' : images.length ? 'note' : resolveType(data, attachment);
   const filePath = attachment ? await saveAttachment(attachment) : undefined;
   const { extracted, warning: extractWarning } = attachment
     ? await extractAttachmentText(attachment)
     : { extracted: null, warning: undefined };
   const title = resolveTitle(data, type, attachment, webClip?.title ?? extracted?.title);
+  const noteTitle = workspace?.folderPath
+    ? title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '').trim() || '快速笔记'
+    : title;
   const userText = data.type === 'url' ? '' : data.content;
   const clipContent = webClip ? await saveClipImages(webClip, title, data.folderId) : null;
   const metadata = {
@@ -281,9 +289,10 @@ export async function captureQuickInput(data: QuickInputData): Promise<CaptureRe
 
   const item = await knowledgeRepository.create({
     // 文本笔记同时是写作文档，使用 .md 文件名以便在写作模式中打开
-    title: type === 'note' ? ensureExtension(title, 'markdown') : title,
+    title: type === 'note' ? ensureExtension(noteTitle, 'markdown') : title,
     type,
-    content: clipContent?.markdown ?? ([userText, extracted?.text].filter(Boolean).join('\n\n') || undefined),
+    content: clipContent?.markdown ?? ([userText, imageEmbeds(pictureTargets), extracted?.text].filter(Boolean).join('\n\n') || undefined),
+    expectedWorkspaceId: workspaceId,
     sourceUrl: webClip?.url ?? data.sourceUrl,
     folderId: data.folderId,
     filePath,
@@ -292,16 +301,19 @@ export async function captureQuickInput(data: QuickInputData): Promise<CaptureRe
     metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
   });
 
-  if (data.tags && data.tags.length > 0) {
-    await knowledgeRepository.setItemTags(item.id, data.tags);
+  let postCaptureWarning: string | undefined;
+  let processing: CaptureResult['processing'] = 'failed';
+  try {
+    if (data.tags?.length) await knowledgeRepository.setItemTags(item.id, data.tags);
+    processing = await requestProcessing(item, workspaceId);
+  } catch (error) {
+    postCaptureWarning = `内容已保存，标签或后台整理未完成：${ipcErrorMessage(error)}`;
   }
-
-  const processing = await requestProcessing(item);
   const clipWarning =
     clipped && 'error' in clipped ? `网页剪藏失败（${clipped.error}），已保存为书签` : undefined;
   const imageWarning = clipContent?.failed
     ? `网页已剪藏，但有 ${clipContent.failed} 张图片下载失败，已保留原始链接`
     : undefined;
-  const warning = clipWarning ?? imageWarning ?? extractWarning;
+  const warning = clipWarning ?? imageWarning ?? extractWarning ?? postCaptureWarning;
   return { item, processing, ...(warning ? { warning } : {}) };
 }

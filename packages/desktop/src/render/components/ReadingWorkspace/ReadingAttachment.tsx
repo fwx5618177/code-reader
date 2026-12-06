@@ -43,9 +43,11 @@ const MISSING_MESSAGE = '无法读取附件，文件可能已被移动或删除'
 /** 图片：经主进程读取后以 Blob URL 显示 */
 const ImageAttachment: React.FC<{ filePath: string; mimeType?: string; title: string }> = ({ filePath, mimeType, title }) => {
   const { url, error } = useBlobUrl(filePath, mimeType);
+  const [failedUrl, setFailedUrl] = useState<string>();
   if (error) return <FileCard filePath={filePath} message={MISSING_MESSAGE} />;
   if (!url) return <div className={styles.mediaLoading}>正在加载附件…</div>;
-  return <img className={styles.mediaImage} src={url} alt={title} />;
+  if (failedUrl === url) return <FileCard filePath={filePath} message="无法显示图片，文件可能已损坏或格式不受支持" />;
+  return <img className={styles.mediaImage} src={url} alt={title} onError={() => setFailedUrl(url)} />;
 };
 
 /** 音视频：流式播放，按需读取片段，不把整个文件读进内存 */

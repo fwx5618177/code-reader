@@ -110,6 +110,7 @@ const Entry: React.FC<EntryProps> = ({ item, data }) => {
     <div
       className={styles.entry}
       data-layout={data.layout}
+      data-knowledge-item={item.id}
       data-selected={item.id === data.selectedId}
       aria-current={item.id === data.selectedId}
       // 可拖到侧边栏文件夹上移动

@@ -548,3 +548,16 @@
     transform: rotate(360deg);
   }
 }
+.attachmentImage {
+  width: 48px;
+  height: 40px;
+  flex: none;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+}
+
+.submitError {
+  color: var(--color-error);
+  font-size: var(--font-size-sm);
+}

@@ -9,6 +9,7 @@ import { flushWindows } from '../flush/window-flush';
 import { getOrganizeScheduler } from '../agent/organize-schedule';
 import { getSyncService } from '../sync/sync-service';
 import { listObsidianProfiles, readObsidianBookmarks, readObsidianDailyNotes, readObsidianDesktopSettings } from './obsidian-daily-notes';
+import { saveNoteImages } from './note-images';
 
 const CHANNELS = [
   'workspace:list',
@@ -23,6 +24,7 @@ const CHANNELS = [
   'workspace:remove',
   'workspace:switch',
   'workspace:indexAttachment',
+  'workspace:saveNoteImages',
 ];
 
 /** 删除前的系统确认框；放在主进程，无论从哪个界面入口发起删除都必须经过确认 */
@@ -50,6 +52,12 @@ export function registerWorkspaceHandlers(): void {
   ipcMain.handle('workspace:list', () => manager.list());
 
   ipcMain.handle('workspace:getCurrent', () => manager.getCurrent());
+
+  ipcMain.handle('workspace:saveNoteImages', async (_event, workspaceId: unknown, input: unknown) => {
+    const paths = await saveNoteImages(workspaceId, input);
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send('workspace:filesChanged', []);
+    return paths;
+  });
 
   ipcMain.handle('workspace:indexAttachment', (_event, id: string, revision: string, text: string, replacePdfText?: boolean) => {
     if (typeof id !== 'string' || typeof revision !== 'string' || typeof text !== 'string') return false;

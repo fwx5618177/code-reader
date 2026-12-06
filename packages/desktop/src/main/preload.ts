@@ -3,6 +3,7 @@ import type { MarketPackageSelection } from './plugins/market';
 import type { PluginPackageSource } from './plugins/ipc-handlers';
 import { browserClipperChannels } from '../shared/browser-clipper';
 import type { SiteAccessPassword, SiteHostCredentials, SiteHostTarget, SiteHostingAccountChange, SiteRouteMode, WebsiteNoteSource } from '../shared/site-host-target';
+import type { NoteImageInput } from '../shared/note-images';
 
 // 定义有效的 IPC 通道
 const validChannels = [
@@ -523,6 +524,8 @@ contextBridge.exposeInMainWorld('electron', {
   workspace: {
     list: () => ipcRenderer.invoke('workspace:list'),
     getCurrent: () => ipcRenderer.invoke('workspace:getCurrent'),
+    saveNoteImages: (workspaceId: string, images: NoteImageInput[]) =>
+      ipcRenderer.invoke('workspace:saveNoteImages', workspaceId, images) as Promise<string[]>,
     create: (input: unknown) => ipcRenderer.invoke('workspace:create', input),
     openFolder: () => ipcRenderer.invoke('workspace:openFolder'),
     listObsidianProfiles: (id: string) => ipcRenderer.invoke('workspace:listObsidianProfiles', id),

@@ -10,6 +10,7 @@ import type { UseKnowledgeBaseReturn } from '../../lib/knowledge/useKnowledgeBas
 import { isWritingDocument } from '../../lib/documents/constants';
 import { listFolderPaths } from '../../lib/folders/types';
 import { isReadableItem } from '../../lib/knowledge/open-target';
+import { resolveAttachmentKind } from '../../lib/reading/article';
 import { usePluginFileReader } from '../../lib/plugins/file-readers';
 import { displayTitle, type LinkIndex, type RelatedLink } from '../../lib/links/link-index';
 import { sourceHost } from '../../lib/reading';
@@ -33,6 +34,7 @@ const TABS: { tab: InspectorTab; label: string }[] = [
 
 export interface InspectorProps {
   item?: KnowledgeItem;
+  contentRequest?: { id: string };
   kb: UseKnowledgeBaseReturn;
   activity?: ItemActivity;
   linkIndex: LinkIndex;
@@ -49,7 +51,7 @@ export interface InspectorProps {
   onOpenSettings: () => void;
 }
 
-interface InspectorBodyProps extends Omit<InspectorProps, 'item'> {
+interface InspectorBodyProps extends Omit<InspectorProps, 'item' | 'contentRequest'> {
   item: KnowledgeItem;
   tab: InspectorTab;
   onTabChange: (tab: InspectorTab) => void;
@@ -314,14 +316,29 @@ const InspectorBody: React.FC<InspectorBodyProps> = ({
   );
 };
 
-export const Inspector: React.FC<InspectorProps> = ({ item, ...rest }) => {
+export const Inspector: React.FC<InspectorProps> = ({ item, contentRequest, ...rest }) => {
   // 切换条目时保留当前标签页
   const [tab, setTab] = useState<InspectorTab>('ai');
+  const [imageTab, setImageTab] = useState<{ id: string; value: InspectorTab }>();
+  const isImage = item && resolveAttachmentKind(item) === 'image';
+  const itemId = item?.id;
+
+  useEffect(() => {
+    if (!contentRequest || contentRequest.id !== itemId) return;
+    if (isImage) setImageTab({ id: itemId, value: 'content' });
+    else setTab('content');
+  }, [contentRequest, isImage, itemId]);
 
   return (
     <aside className={styles.inspector} aria-label="条目详情">
       {item ? (
-        <InspectorBody key={item.id} item={item} tab={tab} onTabChange={setTab} {...rest} />
+        <InspectorBody
+          key={item.id}
+          item={item}
+          tab={isImage ? imageTab?.id === item.id ? imageTab.value : 'content' : tab}
+          onTabChange={isImage ? value => setImageTab({ id: item.id, value }) : setTab}
+          {...rest}
+        />
       ) : (
         <div className={styles.placeholder}>选择一个条目查看详情</div>
       )}

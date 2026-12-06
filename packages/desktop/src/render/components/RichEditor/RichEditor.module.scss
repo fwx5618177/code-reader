@@ -2853,3 +2853,10 @@ $page-rule-rows: repeating-linear-gradient(
   font-size: 0.8em;
   opacity: 0.6;
 }
+.imageInputError {
+  margin: 0;
+  padding: var(--spacing-2) var(--spacing-3);
+  color: var(--color-error);
+  background: var(--color-error-bg);
+  font-size: var(--font-size-sm);
+}
