@@ -329,21 +329,20 @@ const QuickInput: React.FC<QuickInputProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  // 处理文件选择
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (files) {
-      setAttachments((prev) => [...prev, ...Array.from(files)]);
-    }
+  const addAttachments = (files: File[]) => {
+    if (!files.length) return;
+    // 将网址和图片收为图文笔记，保留已输入的链接。
+    if (inputType === 'url' && files.some(isImageFile)) setInputType('text');
+    setAttachments(prev => [...prev, ...files]);
   };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) =>
+    addAttachments(Array.from(e.target.files ?? []));
 
   // 处理拖放
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    const files = e.dataTransfer.files;
-    if (files) {
-      setAttachments((prev) => [...prev, ...Array.from(files)]);
-    }
+    addAttachments(Array.from(e.dataTransfer.files ?? []));
   };
 
   // 图片与当前正文一起保存；只有单独的链接才进入网页剪藏。
@@ -352,10 +351,10 @@ const QuickInput: React.FC<QuickInputProps> = ({
     if (images.length) {
       if (e.target !== textareaRef.current || !e.clipboardData.getData('text/plain')) e.preventDefault();
       e.stopPropagation();
-      setAttachments(prev => [...prev, ...images]);
+      addAttachments(images);
       return;
     }
-    if (inputType === 'text' && !content.trim() && isSingleWebUrl(e.clipboardData.getData('text/plain'))) {
+    if (inputType === 'text' && !attachments.length && !content.trim() && isSingleWebUrl(e.clipboardData.getData('text/plain'))) {
       setInputType('url');
     }
   };
