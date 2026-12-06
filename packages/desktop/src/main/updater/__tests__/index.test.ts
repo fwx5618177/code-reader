@@ -21,7 +21,10 @@ vi.mock('electron', () => ({
   shell: { openExternal: host.openExternal },
 }));
 
-vi.mock('../code-signature', () => ({ detectUpdateDistribution: host.inferDistribution }));
+vi.mock('../code-signature', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../code-signature')>(),
+  detectUpdateDistribution: host.inferDistribution,
+}));
 
 vi.mock('electron-updater', () => ({
   default: {
