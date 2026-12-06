@@ -13,7 +13,10 @@ export default async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return;
   const app = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`);
   execFileSync('/usr/bin/clang', [
-    '-arch', 'arm64', '-arch', 'x86_64', '-mmacosx-version-min=11.0', '-O2',
+    '-arch', 'arm64', '-arch', 'x86_64',
+    '-Xarch_arm64', '-mmacosx-version-min=11.0',
+    '-Xarch_x86_64', '-mmacosx-version-min=10.15',
+    '-O2',
     '-Wall', '-Wextra', '-Werror',
     fileURLToPath(new URL('./macos-update.c', import.meta.url)),
     '-o', join(app, 'Contents', 'MacOS', 'code-reader-update'),
