@@ -4,7 +4,7 @@
   "description": "个人知识库 + 写作编辑器（Markdown / LaTeX）",
   "main": "index.js",
   "scripts": {
-    "build:libs": "pnpm -r --filter './packages/*' --filter '!@code-reader/desktop' run build",
+    "build:libs": "pnpm -r --filter \"@code-reader/*\" --filter \"!@code-reader/desktop\" --fail-if-no-match run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm -r --if-present run test",
     "benchmark": "pnpm -r --if-present run benchmark",
