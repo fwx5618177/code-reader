@@ -148,10 +148,21 @@ export async function synchronizePreferences(input: {
   const stillCurrent = () => same(start, preferenceCheckpoint(input.capture(), input.sections));
   const remote = await input.read();
   if (!stillCurrent()) return { retry: true } as const;
-  const merged = mergeAutomaticPreferences(local, remote?.data ?? {}, input.previous, input.sections, input.prefer);
+  const remoteData = remote?.data ?? {};
+  const merged = mergeAutomaticPreferences(local, remoteData, input.previous, input.sections, input.prefer);
   if (merged.conflicts.length) return { conflicts: merged.conflicts };
-  if (merged.remoteChanged) await input.write(remote?.revision ?? null, merged.data);
-  if (!stillCurrent()) return { retry: true } as const;
+  if (merged.remoteChanged) {
+    await input.write(remote?.revision ?? null, merged.data);
+    if (!stillCurrent()) {
+      // 只推进已上传字段的同步基准，避免下一轮把本机刚提交的值误判为远端冲突。
+      const checkpoint = { ...input.previous };
+      const beforeWrite = preferenceCheckpoint(remoteData, input.sections);
+      for (const [key, value] of Object.entries(preferenceCheckpoint(merged.data, input.sections))) {
+        if (value !== beforeWrite[key]) checkpoint[key] = value;
+      }
+      return { retry: true, checkpoint } as const;
+    }
+  }
   if (merged.localChanged) await input.apply(merged.data, input.sections, local);
   return { checkpoint: preferenceCheckpoint(input.capture(), input.sections) };
 }
@@ -194,6 +205,7 @@ interface AutomaticPreferencePlatform {
 }
 
 const storageKey = 'code-reader:automatic-preferences';
+const MAX_SNAPSHOT_ATTEMPTS = 3;
 
 function stored(): StoredPreferences | null {
   try {
@@ -212,7 +224,8 @@ export class AutomaticPreferenceSync {
   private readonly listeners = new Set<() => void>();
   private status: SyncStatus = { binding: stored()?.binding ?? null, running: false, error: '', conflicts: [] };
   private remoteProfile?: { deviceId: string; payload: string; data: UserPreferences };
-  private active = false;
+  private syncing?: Promise<void>;
+  private requestedSync?: { prefer?: PreferenceConflictChoice };
   private queue = Promise.resolve();
 
   constructor(private readonly platform: AutomaticPreferencePlatform) {}
@@ -319,9 +332,27 @@ export class AutomaticPreferenceSync {
     });
   }
 
-  async sync(prefer?: PreferenceConflictChoice) {
-    if (this.active || !stored()) return;
-    this.active = true;
+  sync(prefer?: PreferenceConflictChoice): Promise<void> {
+    if (!stored()) return Promise.resolve();
+    // 运行中的重连、窗口聚焦和手动请求合并为下一轮，保留用户明确选择的冲突处理方式。
+    this.requestedSync = { prefer: prefer ?? this.requestedSync?.prefer };
+    return this.syncing ??= this.runRequestedSync();
+  }
+
+  private async runRequestedSync(): Promise<void> {
+    try {
+      while (this.requestedSync) {
+        const { prefer } = this.requestedSync;
+        this.requestedSync = undefined;
+        await this.syncOnce(prefer);
+      }
+    } finally {
+      this.syncing = undefined;
+      this.update({ running: false });
+    }
+  }
+
+  private async syncOnce(prefer?: PreferenceConflictChoice) {
     try {
       await this.exclusive(async () => {
         const record = stored();
@@ -331,8 +362,8 @@ export class AutomaticPreferenceSync {
         if (binding.expiresAt <= Date.now()) throw new Error('自动偏好同步授权已过期，请登录原账号重新授权');
         const secret = await this.platform.credentials(binding);
         if (!secret) throw new Error('找不到此设备的偏好同步凭据，请重新开启');
-        await this.platform.prepare?.(binding.sections);
-        const outcome = await synchronizePreferences({ previous: checkpoint, sections: binding.sections, prefer,
+        const input: Parameters<typeof synchronizePreferences>[0] = {
+          previous: checkpoint, sections: binding.sections, prefer,
           capture: this.platform.capture, apply: this.platform.apply,
           read: async () => {
             const remote = await this.platform.read(binding.endpoint, secret.token);
@@ -348,17 +379,24 @@ export class AutomaticPreferenceSync {
           },
           write: async (revision, data) => this.platform.write(binding.endpoint, secret.token, revision,
             await sealUserPreferences(binding.account, secret.passphrase, data)),
-        });
-        if ('checkpoint' in outcome && outcome.checkpoint) {
-          localStorage.setItem(storageKey, JSON.stringify({ binding, checkpoint: outcome.checkpoint }));
-          this.update({ conflicts: [], lastSyncAt: Date.now() });
-        } else if ('conflicts' in outcome && outcome.conflicts) this.update({ conflicts: outcome.conflicts });
+        };
+        // 下载期间本机可能继续编辑。重读最新快照，连续编辑时留给下一次触发，避免长时间占用锁。
+        for (let attempt = 0; attempt < MAX_SNAPSHOT_ATTEMPTS; attempt++) {
+          await this.platform.prepare?.(binding.sections);
+          const outcome = await synchronizePreferences(input);
+          if (outcome.checkpoint) {
+            input.previous = outcome.checkpoint;
+            localStorage.setItem(storageKey, JSON.stringify({ binding, checkpoint: outcome.checkpoint }));
+          }
+          if (outcome.retry) continue;
+          if (outcome.checkpoint) {
+            this.update({ conflicts: [], lastSyncAt: Date.now() });
+          } else if (outcome.conflicts) this.update({ conflicts: outcome.conflicts });
+          return;
+        }
       });
     } catch (failure) {
       this.update({ error: failure instanceof Error ? failure.message : '自动偏好同步暂时失败' });
-    } finally {
-      this.active = false;
-      this.update({ running: false });
     }
   }
 }
