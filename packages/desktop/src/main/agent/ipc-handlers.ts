@@ -123,9 +123,9 @@ export function registerAgentHandlers(mainWindow: BrowserWindow | null): void {
    */
   ipcMain.handle(
     'agent:getTasksForItem',
-    async (_event, itemId: string): Promise<AgentTask[]> => {
+    async (_event, itemId: string, latestBatch?: boolean): Promise<AgentTask[]> => {
       try {
-        return executor.getTasksForItem(itemId);
+        return executor.getTasksForItem(itemId, latestBatch);
       } catch (error) {
         console.error('[Agent:IPC] Get tasks for item error:', error);
         throw error;

@@ -2,13 +2,13 @@
 // 详情面板「AI 解读」：处理进度、摘要、要点，以及重新处理入口
 // ================================
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, FolderTree, Network, Settings, Sparkles } from 'lucide-react';
 import type { KnowledgeItem } from '../../types/knowledge';
-import type { ItemActivity } from '../../lib/agent/agentStore';
+import { TASK_LABELS, type ItemActivity, type TaskActivity } from '../../lib/agent/agentStore';
+import { aiHttpStatus, describeAiError } from '../../../shared/ai-errors';
 import {
   requestProcessing,
-  type AiUnavailableReason,
   type ProcessingRequestResult,
 } from '../../lib/knowledge/service';
 import { AI_UNAVAILABLE_HINTS, requestItemTask } from '../../lib/agent/actions';
@@ -24,14 +24,45 @@ export interface InspectorAiTabProps {
 
 export const InspectorAiTab: React.FC<InspectorAiTabProps> = ({ item, activity, onOpenSettings }) => {
   const [submitting, setSubmitting] = useState(false);
-  const [rejected, setRejected] = useState<AiUnavailableReason | null>(null);
+  const [rejected, setRejected] = useState<Exclude<ProcessingRequestResult, 'submitted'> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lastBatch, setLastBatch] = useState<{ itemId: string; tasks: TaskActivity[] }>();
 
   const status = activity?.status ?? item.status;
   const processing = status === 'processing';
   const keyPoints = item.keyPoints?.filter((point) => point.trim()) ?? [];
   const hasResult = !!item.summary?.trim() || keyPoints.length > 0;
   const hasText = !!(item.content?.trim() || item.transcript?.trim() || item.summary?.trim());
+
+  useEffect(() => {
+    if (status !== 'error') {
+      setLastBatch(undefined);
+      return;
+    }
+    let cancelled = false;
+    const itemId = item.id;
+    void window.electron.agent.getTasksForItem(itemId, true).then(tasks => {
+      if (cancelled) return;
+      setLastBatch({
+        itemId,
+        tasks: tasks.map(task => ({
+          taskId: task.id,
+          type: task.type,
+          status: task.status,
+          progress: task.progress,
+          error: task.errorMessage ? describeAiError(task.errorMessage) : undefined,
+        })),
+      });
+    }).catch(() => {
+      // 保留正在显示的活动记录，条目状态仍会提示处理失败。
+    });
+    return () => { cancelled = true; };
+  }, [item.id, status]);
+
+  const tasks = status === 'error' && lastBatch?.itemId === item.id ? lastBatch.tasks : activity?.tasks;
+  const failedTask = tasks?.find(task => task.status === 'failed' && task.error);
+  const failureStatus = aiHttpStatus(failedTask?.error);
+  const needsSettings = failureStatus === 401 || failureStatus === 402 || failureStatus === 403 || failureStatus === 404;
 
   const submit = async (request: () => Promise<ProcessingRequestResult>) => {
     setSubmitting(true);
@@ -49,10 +80,10 @@ export const InspectorAiTab: React.FC<InspectorAiTabProps> = ({ item, activity, 
 
   return (
     <div className={styles.tabBody}>
-      {activity && activity.tasks.length > 0 ? (
+      {tasks && tasks.length > 0 ? (
         <section className={styles.section}>
           <h4 className={styles.sectionTitle}>处理进度</h4>
-          <TaskProgressList tasks={activity.tasks} />
+          <TaskProgressList tasks={tasks} />
         </section>
       ) : (
         processing && (
@@ -63,10 +94,16 @@ export const InspectorAiTab: React.FC<InspectorAiTabProps> = ({ item, activity, 
       )}
 
       {status === 'error' && (
-        <p className={styles.hint} data-kind="error">
+        <div className={styles.hint} data-kind="error" role="alert">
           <AlertCircle size={13} />
-          上次 AI 处理失败，可以重新处理。
-        </p>
+          <span>{failedTask ? `${TASK_LABELS[failedTask.type]}失败。 ${describeAiError(failedTask.error)}` : '上次 AI 处理失败，可以重新处理。'}</span>
+          {needsSettings && (
+            <button type="button" className={styles.linkButton} onClick={onOpenSettings}>
+              <Settings size={12} />
+              检查 AI 服务
+            </button>
+          )}
+        </div>
       )}
 
       {item.summary?.trim() && (
@@ -88,16 +125,18 @@ export const InspectorAiTab: React.FC<InspectorAiTabProps> = ({ item, activity, 
       )}
 
       {!hasResult && !processing && (
-        <p className={styles.emptyText}>还没有 AI 解读。处理后将生成摘要、要点、标签，并建立语义索引用于发现关联。</p>
+        <p className={styles.emptyText}>AI 解读可以生成摘要、要点与标签。配置向量模型后可建立语义索引。</p>
       )}
 
       {rejected && (
         <div className={styles.hint} data-kind="warning">
-          <span>{AI_UNAVAILABLE_HINTS[rejected]}</span>
-          <button type="button" className={styles.linkButton} onClick={onOpenSettings}>
-            <Settings size={12} />
-            前往设置
-          </button>
+          <span>{rejected === 'nothing-to-do' ? '该条目没有可解读的正文或转写内容。' : AI_UNAVAILABLE_HINTS[rejected]}</span>
+          {rejected !== 'nothing-to-do' && (
+            <button type="button" className={styles.linkButton} onClick={onOpenSettings}>
+              <Settings size={12} />
+              前往设置
+            </button>
+          )}
         </div>
       )}
       {error && (
@@ -112,7 +151,7 @@ export const InspectorAiTab: React.FC<InspectorAiTabProps> = ({ item, activity, 
           type="button"
           className={styles.button}
           disabled={processing || submitting}
-          onClick={() => void submit(() => requestProcessing(item))}
+          onClick={() => void submit(() => requestProcessing(item, undefined, 'manual'))}
         >
           <Sparkles size={13} />
           {processing ? 'AI 处理中…' : hasResult || status === 'error' ? '重新处理' : '开始 AI 解读'}

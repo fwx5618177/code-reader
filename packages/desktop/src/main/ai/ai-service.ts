@@ -11,9 +11,12 @@ import { join } from 'path';
 import { randomUUID } from 'crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from 'fs';
 import { readLegacyAIConfig } from './legacy-config';
+import { describeAiError } from '../../shared/ai-errors';
+import { isOfficialDeepSeekUrl } from '../../shared/deepseek';
 import {
   isAIProviderType,
   normalizeProviderBaseUrl,
+  normalizeProviderChatModel,
   providerRequiresApiKey,
   type AIConfigSnapshot,
   type AIProviderConfig,
@@ -174,19 +177,20 @@ class AIConfigManager {
     this.configPath = join(configDir, 'ai-config.json');
     this.config = this.loadConfig();
     this.importLegacyConfig(userDataPath);
-    this.normalizeStoredBaseUrls();
+    this.normalizeStoredProviders();
   }
 
   /**
-   * 修正已保存的服务商地址（如旧版 Ollama 预设的 /api 地址），有变化时写回
+   * 修正已保存的服务商地址和模型，有变化时写回。
    */
-  private normalizeStoredBaseUrls(): void {
+  private normalizeStoredProviders(): void {
     let changed = false;
     this.config.providers = this.config.providers.map((provider) => {
       const baseUrl = normalizeProviderBaseUrl(provider.type, provider.baseUrl);
-      if (baseUrl === provider.baseUrl) return provider;
+      const defaultModel = normalizeProviderChatModel(provider.type, baseUrl, provider.defaultModel);
+      if (baseUrl === provider.baseUrl && defaultModel === provider.defaultModel) return provider;
       changed = true;
-      return { ...provider, baseUrl };
+      return { ...provider, baseUrl, defaultModel };
     });
     if (changed) {
       this.saveConfig();
@@ -287,14 +291,15 @@ class AIConfigManager {
       throw new Error(`Unsupported provider type: ${String(input.type)}`);
     }
 
+    const baseUrl = normalizeProviderBaseUrl(input.type, normalizeOptional(input.baseUrl));
     const provider: AIProviderConfig = {
       id: randomUUID(),
       type: input.type,
       name: requireName(input.name),
-      baseUrl: normalizeProviderBaseUrl(input.type, normalizeOptional(input.baseUrl)),
+      baseUrl,
       apiKey: normalizeOptional(input.apiKey),
       isEnabled: input.isEnabled,
-      defaultModel: normalizeOptional(input.defaultModel),
+      defaultModel: normalizeProviderChatModel(input.type, baseUrl, normalizeOptional(input.defaultModel)),
       embeddingModel: normalizeOptional(input.embeddingModel),
       transcriptionModel: normalizeOptional(input.transcriptionModel),
       settings: input.settings,
@@ -314,14 +319,15 @@ class AIConfigManager {
     const current = this.config.providers[index];
     const optional = (key: 'baseUrl' | 'defaultModel' | 'embeddingModel' | 'transcriptionModel') =>
       updates[key] === undefined ? current[key] : normalizeOptional(updates[key]);
+    const baseUrl = normalizeProviderBaseUrl(current.type, optional('baseUrl'));
 
     const updated: AIProviderConfig = {
       ...current,
       name: updates.name === undefined ? current.name : requireName(updates.name),
       apiKey: normalizeOptional(updates.apiKey) ?? current.apiKey,
       isEnabled: updates.isEnabled ?? current.isEnabled,
-      baseUrl: normalizeProviderBaseUrl(current.type, optional('baseUrl')),
-      defaultModel: optional('defaultModel'),
+      baseUrl,
+      defaultModel: normalizeProviderChatModel(current.type, baseUrl, optional('defaultModel')),
       embeddingModel: optional('embeddingModel'),
       transcriptionModel: optional('transcriptionModel'),
       settings: updates.settings ?? current.settings,
@@ -471,11 +477,11 @@ export class AIService {
   // Chat Completion
   // ================================
 
-  async chatCompletion(request: ChatCompletionRequest): Promise<ChatCompletionResponse> {
+  async chatCompletion(request: ChatCompletionRequest, mode?: 'non-thinking'): Promise<ChatCompletionResponse> {
     const { provider, model } = this.resolveChatTarget(request);
     return provider.type === 'anthropic'
       ? this.anthropicChatCompletion(provider, request, model)
-      : this.openaiChatCompletion(provider, request, model);
+      : this.openaiChatCompletion(provider, request, model, mode);
   }
 
   /**
@@ -519,7 +525,7 @@ export class AIService {
 
     assertApiKey(provider);
 
-    const model = request.model || provider.defaultModel;
+    const model = normalizeProviderChatModel(provider.type, provider.baseUrl, request.model || provider.defaultModel);
     if (!model) {
       throw new Error('No model specified');
     }
@@ -533,15 +539,20 @@ export class AIService {
   private async openaiChatCompletion(
     provider: AIProviderConfig,
     request: ChatCompletionRequest,
-    model: string
+    model: string,
+    mode?: 'non-thinking'
   ): Promise<ChatCompletionResponse> {
     const client = this.getOpenAIClient(provider);
 
+    const thinking = mode === 'non-thinking' && provider.type === 'deepseek' && isOfficialDeepSeekUrl(provider.baseUrl)
+      ? { type: 'disabled' }
+      : undefined;
     const response = await client.chat.completions.create({
       model,
       messages: this.openaiMessages(request),
       temperature: request.temperature ?? 0.7,
       max_tokens: request.maxTokens,
+      ...(thinking && { thinking }),
     });
 
     const choice = response.choices[0];
@@ -721,7 +732,7 @@ export class AIService {
         { role: 'user', content: request.content },
       ],
       temperature: 0.3,
-    });
+    }, 'non-thinking');
 
     try {
       // Try to parse JSON response
@@ -770,7 +781,7 @@ export class AIService {
         { role: 'user', content: request.content },
       ],
       temperature: 0.3,
-    });
+    }, 'non-thinking');
 
     try {
       const jsonMatch = response.content.match(/\{[\s\S]*\}/);
@@ -849,7 +860,7 @@ export class AIService {
         providerId,
         messages: [{ role: 'user', content: 'Hello' }],
         maxTokens: 5,
-      });
+      }, 'non-thinking');
 
       return {
         success: true,
@@ -858,7 +869,7 @@ export class AIService {
     } catch (error) {
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
+        error: describeAiError(error),
         latencyMs: Date.now() - startTime,
       };
     }

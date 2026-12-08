@@ -823,7 +823,7 @@ interface ElectronAPI {
     cancelTask: (taskId: string) => Promise<boolean>;
     getTask: (taskId: string) => Promise<AgentTask | undefined>;
     getPendingCount: () => Promise<number>;
-    getTasksForItem: (itemId: string) => Promise<AgentTask[]>;
+    getTasksForItem: (itemId: string, latestBatch?: boolean) => Promise<AgentTask[]>;
     processItem: (targetItemId: string, options?: ProcessItemOptions) => Promise<string[]>;
     /** 整库自动归类，返回任务 ID（已有进行中的整库归类时返回其 ID） */
     categorizeLibrary: () => Promise<string>;

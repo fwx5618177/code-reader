@@ -3,6 +3,8 @@
 // Plugin-based architecture for AI services
 // ================================
 
+import { DEEPSEEK_BASE_URL, DEEPSEEK_FLASH_MODEL } from '../../shared/deepseek';
+
 // ================================
 // AI Provider Types
 // ================================
@@ -238,25 +240,23 @@ export const LLM_PROVIDER_PRESETS: ProviderPreset<AIProviderType, ModelConfig>[]
   {
     type: 'deepseek',
     name: 'DeepSeek',
-    description: 'DeepSeek V3, DeepSeek Coder',
+    description: 'DeepSeek V4.1 Flash',
     icon: 'deepseek',
-    defaultBaseUrl: 'https://api.deepseek.com/v1',
-    docsUrl: 'https://platform.deepseek.com/docs',
+    defaultBaseUrl: DEEPSEEK_BASE_URL,
+    docsUrl: 'https://api-docs.deepseek.com/',
     availableModels: [
       {
-        id: 'deepseek-chat',
-        name: 'DeepSeek Chat',
+        id: DEEPSEEK_FLASH_MODEL,
+        name: 'DeepSeek V4.1 Flash',
         capabilities: {
           textGeneration: true,
           chat: true,
           embeddings: false,
-          vision: false,
+          vision: true,
           functionCalling: true,
           streaming: true,
-          maxTokens: 65536,
+          maxTokens: 1048576,
         },
-        inputCostPer1K: 0.00014,
-        outputCostPer1K: 0.00028,
         isDefault: true,
       },
     ],

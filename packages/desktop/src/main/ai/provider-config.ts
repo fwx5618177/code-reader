@@ -3,6 +3,8 @@
 // 主进程 AI 配置的唯一定义，供 ai-service、IPC 与旧配置迁移共用
 // ================================
 
+import { DEEPSEEK_BASE_URL, isOfficialDeepSeekUrl, resolveOfficialDeepSeekModel } from '../../shared/deepseek';
+
 export const AI_PROVIDER_TYPES = [
   'openai',
   'anthropic',
@@ -29,16 +31,28 @@ export function providerRequiresApiKey(type: AIProviderType): boolean {
 /**
  * 规范化服务商地址，写入配置与加载已有配置时调用：
  * Ollama 未填地址时使用本机默认地址，旧预设写入的原生接口 .../api 改写为 OpenAI 兼容的 .../v1；
- * 其他服务商原样返回（未填则由 SDK 使用官方地址）
+ * DeepSeek 未填地址时使用其官方地址；其他服务商由 SDK 处理默认值。
  */
 export function normalizeProviderBaseUrl(
   type: AIProviderType,
   baseUrl: string | undefined
 ): string | undefined {
+  if (type === 'deepseek') return baseUrl || DEEPSEEK_BASE_URL;
   if (type !== 'ollama') return baseUrl;
   if (!baseUrl) return OLLAMA_DEFAULT_BASE_URL;
   const trimmed = baseUrl.replace(/\/+$/, '');
   return trimmed.endsWith('/api') ? `${trimmed.slice(0, -'/api'.length)}/v1` : trimmed;
+}
+
+/** 仅迁移 DeepSeek 官方接口的退役模型，保留第三方网关自定义的模型名。 */
+export function normalizeProviderChatModel(
+  type: AIProviderType,
+  baseUrl: string | undefined,
+  model: string | undefined
+): string | undefined {
+  return type === 'deepseek' && isOfficialDeepSeekUrl(baseUrl)
+    ? resolveOfficialDeepSeekModel(model)
+    : model;
 }
 
 export interface AIProviderConfig {

@@ -386,7 +386,7 @@ contextBridge.exposeInMainWorld('electron', {
     cancelTask: (taskId: string) => ipcRenderer.invoke('agent:cancelTask', taskId),
     getTask: (taskId: string) => ipcRenderer.invoke('agent:getTask', taskId),
     getPendingCount: () => ipcRenderer.invoke('agent:getPendingCount'),
-    getTasksForItem: (itemId: string) => ipcRenderer.invoke('agent:getTasksForItem', itemId),
+    getTasksForItem: (itemId: string, latestBatch?: boolean) => ipcRenderer.invoke('agent:getTasksForItem', itemId, latestBatch),
     processItem: (targetItemId: string, options?: unknown) =>
       ipcRenderer.invoke('agent:processItem', targetItemId, options),
     categorizeLibrary: () => ipcRenderer.invoke('agent:categorizeLibrary'),

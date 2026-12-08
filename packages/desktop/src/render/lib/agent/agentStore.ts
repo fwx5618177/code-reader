@@ -118,6 +118,7 @@ class AgentActivityStore {
 
     agent.onItemStatusChanged((event) => {
       const activity = this.ensureActivity(event.itemId);
+      if (event.status === 'processing' && activity.status !== 'processing') activity.tasks = [];
       activity.status = event.status;
       activity.updatedAt = Date.now();
       this.publish();
@@ -155,9 +156,9 @@ class AgentActivityStore {
   /**
    * 提交条目处理
    */
-  async process(itemId: string, options: ProcessItemOptions): Promise<void> {
-    this.markProcessing(itemId);
-    await window.electron.agent.processItem(itemId, options);
+  async process(itemId: string, options: ProcessItemOptions): Promise<string[]> {
+    this.attach();
+    return window.electron.agent.processItem(itemId, options);
   }
 
   /** 提交整库自动归类 */

@@ -15,7 +15,7 @@ export const AI_UNAVAILABLE_HINTS: Record<AiUnavailableReason, string> = {
 };
 
 /** 整库动作的提交结果：没有可处理的条目时为 nothing-to-do */
-export type LibraryActionResult = ProcessingRequestResult | 'nothing-to-do';
+export type LibraryActionResult = ProcessingRequestResult;
 
 /** 为单个条目提交指定的 AI 任务（如自动归类、实体抽取） */
 export async function requestItemTask(

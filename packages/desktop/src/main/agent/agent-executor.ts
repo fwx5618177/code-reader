@@ -17,6 +17,7 @@ import { runExtractEntities } from './extract-entities-task';
 import { buildEmbeddingInputs, embedChunks } from './embedding-chunks';
 import { extractTagsLongText, summarizeLongText } from './long-text';
 import { ancestorTagPaths, normalizeTagPath } from '../../shared/tag-path';
+import { aiHttpStatus, describeAiError } from '../../shared/ai-errors';
 
 // ================================
 // Types
@@ -120,6 +121,7 @@ export type ReportProgress = (progress: number, message: string) => void;
 const CATEGORIZE_PRIORITY = 3;
 const EXTRACT_ENTITIES_PRIORITY = 4;
 const GENERATE_EMBEDDING_PRIORITY = 6;
+const NON_RETRYABLE_AI_STATUS = new Set([400, 401, 402, 403, 404, 422]);
 
 // processItem 的处理步骤；同一条目内按优先级从高到低串行执行，后续步骤依赖前序步骤的产出
 const PROCESS_ITEM_STEPS: ReadonlyArray<{
@@ -276,10 +278,11 @@ export class AgentExecutor extends EventEmitter {
    * 按选项为条目批量创建处理任务，返回创建的任务 ID（未选择任何步骤时返回空数组）
    */
   processItem(targetItemId: string, options?: ProcessItemOptions): string[] {
-    const specs = PROCESS_ITEM_STEPS.filter((step) => options?.[step.option]).map((step) => ({
-      type: step.type,
-      priority: step.priority,
-    }));
+    // 摘要和标签只依赖对话模型，未配置向量服务时跳过索引及其关联任务。
+    const skipEmbedding = options?.generateEmbedding && !getAIService().getConfigSnapshot().defaultEmbeddingProviderId;
+    const specs = PROCESS_ITEM_STEPS
+      .filter(({ option }) => options?.[option] && !(skipEmbedding && (option === 'generateEmbedding' || option === 'findRelated')))
+      .map(({ type, priority }) => ({ type, priority }));
     if (specs.length === 0) return [];
     return this.enqueueTasks(targetItemId, specs);
   }
@@ -416,17 +419,22 @@ export class AgentExecutor extends EventEmitter {
   }
 
   /**
-   * Get all tasks for an item
+   * 读取条目任务，详情面板只需要最近一批（含旧版没有批次编号的记录）。
    */
-  getTasksForItem(itemId: string): AgentTask[] {
+  getTasksForItem(itemId: string, latestBatch = false): AgentTask[] {
     const sqlite = getSQLiteService();
     return sqlite.all<AgentTask>(
       `SELECT id, type, status, target_item_id as targetItemId, priority, progress,
               error_message as errorMessage, retry_count as retryCount, max_retries as maxRetries,
               result, started_at as startedAt, completed_at as completedAt,
               created_at as createdAt, updated_at as updatedAt
-       FROM agent_tasks WHERE target_item_id = ? ORDER BY created_at DESC`,
-      [itemId]
+       FROM agent_tasks
+       WHERE target_item_id = ? AND is_deleted = 0 AND (? = 0 OR batch_id IS (
+         SELECT batch_id FROM agent_tasks WHERE target_item_id = ? AND is_deleted = 0
+         ORDER BY created_at DESC, rowid DESC LIMIT 1
+       ))
+       ORDER BY created_at DESC, priority DESC, rowid DESC`,
+      [itemId, latestBatch ? 1 : 0, itemId]
     );
   }
 
@@ -714,7 +722,7 @@ export class AgentExecutor extends EventEmitter {
    */
   private handleTaskError(task: TaskRef, error: unknown): void {
     const sqlite = getSQLiteService();
-    const errorMessage = error instanceof Error ? error.message : String(error);
+    const errorMessage = describeAiError(error);
     const now = new Date().toISOString();
 
     const row = sqlite.get<{ retry_count: number; max_retries: number }>(
@@ -724,7 +732,8 @@ export class AgentExecutor extends EventEmitter {
     if (!row) return;
 
     const newRetryCount = row.retry_count + 1;
-    const willRetry = newRetryCount < row.max_retries;
+    const httpStatus = aiHttpStatus(error);
+    const willRetry = newRetryCount < row.max_retries && !(httpStatus && NON_RETRYABLE_AI_STATUS.has(httpStatus));
 
     // 与完成分支相同：仅在任务仍为 processing 时写入，避免覆盖 cancelled
     const updated = willRetry

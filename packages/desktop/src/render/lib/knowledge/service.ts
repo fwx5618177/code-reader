@@ -159,7 +159,7 @@ async function saveAttachment(file: File, workspaceId?: string): Promise<{ fileP
 export type AiUnavailableReason = 'ai-disabled' | 'no-provider';
 
 /** 处理提交结果 */
-export type ProcessingRequestResult = 'submitted' | AiUnavailableReason;
+export type ProcessingRequestResult = 'submitted' | 'nothing-to-do' | AiUnavailableReason;
 
 /**
  * 检查能否提交 AI 任务：可用时返回 null，否则返回原因
@@ -174,22 +174,29 @@ export async function checkAiAvailability(): Promise<AiUnavailableReason | null>
 /**
  * 按设置提交 Agent 处理
  */
-export async function requestProcessing(item: KnowledgeItem, expectedWorkspaceId?: string): Promise<ProcessingRequestResult> {
+export async function requestProcessing(
+  item: KnowledgeItem,
+  expectedWorkspaceId?: string,
+  mode?: 'manual'
+): Promise<ProcessingRequestResult> {
   const unavailable = await checkAiAvailability();
   if (unavailable) return unavailable;
   const settings = await settingsService.get();
 
   const isAudio = item.type === 'audio' && !!item.filePath;
   const hasText = !!(item.content?.trim() || item.transcript?.trim());
-  await agentActivity.process(item.id, {
+  const transcribe = isAudio && !hasText && settings.autoTranscribe;
+  const hasAnalyzableText = hasText || transcribe;
+  const manual = mode === 'manual';
+  const taskIds = await agentActivity.process(item.id, {
     ...(expectedWorkspaceId ? { expectedWorkspaceId } : {}),
-    transcribe: isAudio && settings.autoTranscribe,
-    summarize: settings.autoSummarize && (hasText || isAudio),
-    extractTags: settings.autoTag && (hasText || isAudio),
+    transcribe,
+    summarize: (manual || settings.autoSummarize) && hasAnalyzableText,
+    extractTags: (manual || settings.autoTag) && hasAnalyzableText,
     generateEmbedding: true,
     findRelated: true,
   });
-  return 'submitted';
+  return taskIds.length ? 'submitted' : 'nothing-to-do';
 }
 
 /** 快速收集结果 */
