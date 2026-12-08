@@ -9,7 +9,8 @@
 
 import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, type OpenDialogOptions, type WebContents } from 'electron';
 import { randomUUID } from 'crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'fs';
+import { copyFile, rm, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { pathToFileURL } from 'node:url';
 import JSZip from 'jszip';
@@ -152,6 +153,30 @@ function attachmentDestination(fileName: string): string {
   const { attachmentsPath } = getWorkspaceManager().getCurrent();
   mkdirSync(attachmentsPath, { recursive: true });
   return join(attachmentsPath, `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}-${safeFileName(fileName)}`);
+}
+
+/** 系统文件选择或拖放里的文件由主进程直接复制，避免把整个文件传过 IPC。 */
+export async function copyPickedAttachment(source: unknown, workspaceId: unknown): Promise<{ filePath: string; size: number }> {
+  const manager = getWorkspaceManager();
+  const checkWorkspace = () => {
+    if (typeof workspaceId !== 'string' || workspaceId !== manager.getCurrent().id) {
+      throw new Error('知识库已切换，请回到原知识库重新导入。');
+    }
+  };
+  checkWorkspace();
+  if (typeof source !== 'string' || !isAbsolute(source)) throw new Error('文件路径无效。');
+  if (!(await stat(source)).isFile()) throw new Error('请选择文件，文件夹请从「打开文件夹知识库」打开。');
+  checkWorkspace();
+  const filePath = attachmentDestination(basename(source));
+  try {
+    await copyFile(source, filePath, constants.COPYFILE_EXCL);
+    const { size } = await stat(filePath);
+    checkWorkspace();
+    return { filePath, size };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') await rm(filePath, { force: true }).catch(console.warn);
+    throw error;
+  }
 }
 
 async function pick(owner: BrowserWindow | null, options: OpenDialogOptions): Promise<string[]> {

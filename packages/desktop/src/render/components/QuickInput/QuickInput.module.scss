@@ -560,4 +560,6 @@
 .submitError {
   color: var(--color-error);
   font-size: var(--font-size-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

@@ -29,10 +29,16 @@ import styles from './QuickInput.module.scss';
 interface QuickInputProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (data: QuickInputData) => void | Promise<void>;
+  onSubmit: (data: QuickInputData) => void | Promise<void | QuickInputRetry>;
   /** 打开时的初始输入模式 */
   initialMode?: QuickInputType;
   initialImages?: readonly File[];
+}
+
+export interface QuickInputRetry {
+  files: File[];
+  message: string;
+  keepDraft: boolean;
 }
 
 export interface QuickInputData {
@@ -228,7 +234,17 @@ const QuickInput: React.FC<QuickInputProps> = ({
         sourceUrl: inputType === 'url' ? content.trim() : undefined,
       };
 
-      await onSubmit(data);
+      const retry = await onSubmit(data);
+      if (retry) {
+        setAttachments(retry.files);
+        if (!retry.keepDraft) {
+          setTitle('');
+          setContent('');
+          setInputType('file');
+        }
+        setSubmitError(retry.message);
+        return;
+      }
       resetForm();
       onClose();
     } catch (error) {
@@ -330,9 +346,10 @@ const QuickInput: React.FC<QuickInputProps> = ({
   };
 
   const addAttachments = (files: File[]) => {
-    if (!files.length) return;
+    if (!files.length || saving.current) return;
     // 将网址和图片收为图文笔记，保留已输入的链接。
-    if (inputType === 'url' && files.some(isImageFile)) setInputType('text');
+    if (inputType === 'text' && !content.trim() && !title.trim() && files.some(file => !isImageFile(file))) setInputType('file');
+    else if (inputType === 'url' && files.some(isImageFile)) setInputType('text');
     setAttachments(prev => [...prev, ...files]);
   };
 
@@ -361,6 +378,7 @@ const QuickInput: React.FC<QuickInputProps> = ({
 
   // 移除附件
   const removeAttachment = (index: number) => {
+    if (saving.current) return;
     setAttachments((prev) => prev.filter((_, i) => i !== index));
   };
 

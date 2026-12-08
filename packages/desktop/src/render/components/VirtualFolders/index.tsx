@@ -60,6 +60,7 @@ interface VirtualFoldersProps {
   onDeleteFolder?: (folder: VirtualFolder) => void;
   /** 条目从条目流拖到用户文件夹上 */
   onDropItem?: (folderId: string, itemId: string) => void;
+  onDropFiles?: (files: File[], folderId: string) => void;
   /** 文件夹拖到另一个用户文件夹上（parentId 为 null 表示拖到「我的文件夹」根节点，即移到顶层） */
   onMoveFolder?: (folderId: string, parentId: string | null) => void;
   /** 拖动时判断目标是否可接收（如不能移到自身或子文件夹中） */
@@ -80,6 +81,7 @@ const VirtualFolders: React.FC<VirtualFoldersProps> = ({
   onEditFolder,
   onDeleteFolder,
   onDropItem,
+  onDropFiles,
   onMoveFolder,
   canMoveFolder,
 }) => {
@@ -166,6 +168,7 @@ const VirtualFolders: React.FC<VirtualFoldersProps> = ({
       const isUserFolder = folder.type === 'manual' && !isGroup;
       // 只有用户文件夹可以接收拖入的条目
       const dropItem = isUserFolder ? onDropItem : undefined;
+      const dropFiles = isUserFolder ? onDropFiles : undefined;
       // 用户文件夹与「我的文件夹」根节点可以接收拖入的文件夹
       const folderDropParent = isUserFolder ? folder.id : folder.id === 'user' ? null : undefined;
       const acceptsFolder =
@@ -175,6 +178,7 @@ const VirtualFolders: React.FC<VirtualFoldersProps> = ({
         draggingFolderId !== folder.id &&
         (canMoveFolder?.(draggingFolderId, folderDropParent) ?? true);
       const acceptsDrop = (types: readonly string[]): boolean =>
+        (dropFiles !== undefined && types.includes('Files')) ||
         (dropItem !== undefined && types.includes(KNOWLEDGE_ITEM_DRAG_TYPE)) ||
         (acceptsFolder && types.includes(KNOWLEDGE_FOLDER_DRAG_TYPE));
 
@@ -221,7 +225,7 @@ const VirtualFolders: React.FC<VirtualFoldersProps> = ({
             onDragOver={(e) => {
               if (!acceptsDrop(e.dataTransfer.types)) return;
               e.preventDefault();
-              e.dataTransfer.dropEffect = 'move';
+              e.dataTransfer.dropEffect = e.dataTransfer.types.includes('Files') ? 'copy' : 'move';
               setDropTargetId(folder.id);
             }}
             onDragLeave={(e) => {
@@ -233,9 +237,14 @@ const VirtualFolders: React.FC<VirtualFoldersProps> = ({
             onDrop={(e) => {
               setDropTargetId(null);
               if (!acceptsDrop(e.dataTransfer.types)) return;
+              e.preventDefault();
+              if (dropFiles && e.dataTransfer.types.includes('Files')) {
+                const files = Array.from(e.dataTransfer.files);
+                if (files.length) dropFiles(files, folder.id);
+                return;
+              }
               const movedFolderId = e.dataTransfer.getData(KNOWLEDGE_FOLDER_DRAG_TYPE);
               const itemId = e.dataTransfer.getData(KNOWLEDGE_ITEM_DRAG_TYPE);
-              e.preventDefault();
               if (movedFolderId && acceptsFolder && folderDropParent !== undefined) {
                 setDraggingFolderId(null);
                 expandFolder(folder.id);
@@ -369,6 +378,7 @@ const VirtualFolders: React.FC<VirtualFoldersProps> = ({
       onEditFolder,
       onDeleteFolder,
       onDropItem,
+      onDropFiles,
       onMoveFolder,
       canMoveFolder,
     ]

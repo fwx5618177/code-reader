@@ -4,6 +4,7 @@
 // ================================
 
 import type { QuickInputData } from '../../components/QuickInput';
+import { attachmentMimeType } from '@code-reader/reading-formats/attachments';
 import { databaseService } from '../../services/database';
 import { settingsService } from '../../services/settingsService';
 import { workspaceService } from '../../services/workspaceService';
@@ -106,7 +107,7 @@ function resolveType(data: QuickInputData, attachment: File | undefined): Knowle
     case 'image':
       return 'image';
     default:
-      return attachment ? typeFromMime(attachment.type) : 'file';
+      return attachment ? typeFromMime(attachment.type || attachmentMimeType(attachment.name) || '') : 'file';
   }
 }
 
@@ -142,14 +143,16 @@ function resolveTitle(
 /**
  * 保存附件到当前知识库的附件目录，返回绝对路径
  */
-async function saveAttachment(file: File): Promise<string> {
-  const { attachmentsPath } = await workspaceService.getCurrent();
+async function saveAttachment(file: File, workspaceId?: string): Promise<{ filePath: string; size: number }> {
+  const { id, attachmentsPath } = await workspaceService.getCurrent();
+  if (workspaceId && workspaceId !== id) throw new Error('知识库已切换，请回到原知识库重新导入。');
+  if (file.path) return window.electron.transfer.copyPickedAttachment(file.path, id);
   await window.electron.ipcRenderer.invoke('create-directory', attachmentsPath);
   const safeName = file.name.replace(/[\\/:*?"<>|]/g, '_');
-  const path = `${attachmentsPath}/${Date.now().toString(36)}-${safeName}`;
+  const filePath = `${attachmentsPath}/${crypto.randomUUID()}-${safeName}`;
   // 直接传二进制（结构化克隆），不转成数字数组：大文件转数组会占用数倍内存
-  await window.electron.ipcRenderer.invoke('write-binary-file', path, new Uint8Array(await file.arrayBuffer()));
-  return path;
+  await window.electron.ipcRenderer.invoke('write-binary-file', filePath, new Uint8Array(await file.arrayBuffer()));
+  return { filePath, size: file.size };
 }
 
 /** AI 不可用的原因 */
@@ -254,18 +257,18 @@ async function saveClipImages(clip: WebClip, title: string, folderId?: string): 
  * 快速收集：保存附件、写入条目与标签，并提交 Agent 处理。
  * 网址默认剪藏正文（失败时保存为书签）并把正文图片保存到本地，PDF / EPUB 提取全文写入正文。
  */
-export async function captureQuickInput(data: QuickInputData): Promise<CaptureResult> {
+export async function captureQuickInput(data: QuickInputData, expectedWorkspaceId?: string): Promise<CaptureResult> {
   await ensureKnowledgeReady();
 
   const images = data.type === 'text' ? data.attachments?.filter(isImageFile) ?? [] : [];
   const workspace = images.length ? await workspaceService.getCurrent() : undefined;
-  const workspaceId = workspace?.id;
+  const workspaceId = expectedWorkspaceId ?? workspace?.id;
   const pictureTargets = images.length ? await importNoteImages(images, workspaceId) : [];
   const attachment = images.length ? data.attachments?.find(file => !isImageFile(file)) : data.attachments?.[0];
   const clipped = data.type === 'url' && data.sourceUrl ? await clipUrl(data.sourceUrl) : null;
   const webClip = clipped && 'clip' in clipped ? clipped.clip : undefined;
   const type = webClip ? 'webpage' : images.length ? 'note' : resolveType(data, attachment);
-  const filePath = attachment ? await saveAttachment(attachment) : undefined;
+  const stored = attachment ? await saveAttachment(attachment, workspaceId) : undefined;
   const { extracted, warning: extractWarning } = attachment
     ? await extractAttachmentText(attachment)
     : { extracted: null, warning: undefined };
@@ -295,16 +298,16 @@ export async function captureQuickInput(data: QuickInputData): Promise<CaptureRe
     expectedWorkspaceId: workspaceId,
     sourceUrl: webClip?.url ?? data.sourceUrl,
     folderId: data.folderId,
-    filePath,
-    fileSize: attachment?.size,
-    mimeType: attachment?.type || undefined,
+    filePath: stored?.filePath,
+    fileSize: stored?.size,
+    mimeType: attachment?.type || (attachment && attachmentMimeType(attachment.name)),
     metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
   });
 
   let postCaptureWarning: string | undefined;
   let processing: CaptureResult['processing'] = 'failed';
   try {
-    if (data.tags?.length) await knowledgeRepository.setItemTags(item.id, data.tags);
+    if (data.tags?.length) await knowledgeRepository.setItemTags(item.id, data.tags, workspaceId);
     processing = await requestProcessing(item, workspaceId);
   } catch (error) {
     postCaptureWarning = `内容已保存，标签或后台整理未完成：${ipcErrorMessage(error)}`;
@@ -316,4 +319,67 @@ export async function captureQuickInput(data: QuickInputData): Promise<CaptureRe
     : undefined;
   const warning = clipWarning ?? imageWarning ?? extractWarning ?? postCaptureWarning;
   return { item, processing, ...(warning ? { warning } : {}) };
+}
+
+/** 图文笔记保留所有内嵌图片，独立文件逐个保存。表单正文和标题属于第一条。 */
+function captureJobs(data: QuickInputData): QuickInputData[] {
+  const files = data.attachments ?? [];
+  if (files.length <= 1) return [data];
+  const standalone = data.type === 'file' || data.type === 'image';
+  const primary = data.type === 'text'
+    ? files.filter(isImageFile)
+    : [];
+  if (!standalone) {
+    const attachment = files.find(file => !primary.includes(file));
+    if (attachment) primary.push(attachment);
+  }
+  const remaining = files.filter(file => !primary.includes(file));
+  const jobs = remaining.map((file): QuickInputData => ({
+    type: 'file',
+    content: '',
+    attachments: [file],
+    folderId: data.folderId,
+    tags: data.tags,
+  }));
+  if (standalone) {
+    const first = jobs[0];
+    if (first) {
+      first.content = data.content;
+      first.title = data.title;
+    }
+    return jobs;
+  }
+  return [{ ...data, attachments: primary }, ...jobs];
+}
+
+export interface CaptureFailure {
+  files: File[];
+  label: string;
+  error: string;
+}
+
+export async function captureQuickInputBatch(
+  data: QuickInputData, onProgress: (done: number, total: number) => void,
+) {
+  const jobs = captureJobs(data);
+  const workspaceId = (await workspaceService.getCurrent()).id;
+  const saved: CaptureResult[] = [];
+  const failures: CaptureFailure[] = [];
+  let primarySaved = false;
+  onProgress(0, jobs.length);
+  // 原文件和全文提取逐个处理，内存占用与单个文件相关。
+  for (const [index, job] of jobs.entries()) {
+    try {
+      saved.push(await captureQuickInput(job, workspaceId));
+      if (index === 0) primarySaved = true;
+    } catch (error) {
+      failures.push({
+        files: job.attachments ?? [],
+        label: job.title || job.attachments?.map(file => file.name).join('、') || '笔记',
+        error: ipcErrorMessage(error),
+      });
+    }
+    onProgress(index + 1, jobs.length);
+  }
+  return { saved, failures, primarySaved };
 }

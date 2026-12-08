@@ -866,6 +866,7 @@ interface ElectronAPI {
   };
 
   transfer: {
+    copyPickedAttachment: (path: string, workspaceId: string) => Promise<SavedAttachment>;
     /** 选择导入来源；取消时为 null */
     pickImportSource: (kind: ImportSourceKind) => Promise<ImportSource | null>;
     selectObsidianImportProfile: (id: string, profile?: string) => Promise<Pick<ImportSource, 'obsidianDailyNotes' | 'obsidianDailyNotesError' |

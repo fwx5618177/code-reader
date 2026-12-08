@@ -560,6 +560,7 @@ contextBridge.exposeInMainWorld('electron', {
     exportPdf: (input: import('../shared/paper').PaperPdfRequest) => ipcRenderer.invoke('paper:exportPdf', input),
   },
   transfer: {
+    copyPickedAttachment: (path: string, workspaceId: string) => ipcRenderer.invoke('transfer:copyPickedAttachment', path, workspaceId),
     pickImportSource: (kind: string) => ipcRenderer.invoke('transfer:pickImportSource', kind),
     selectObsidianImportProfile: (id: string, profile?: string) => ipcRenderer.invoke('transfer:selectObsidianImportProfile', id, profile),
     copyAttachment: (sourceId: string, path: string, expectedWorkspaceId?: string) =>

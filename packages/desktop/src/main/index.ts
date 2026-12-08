@@ -32,7 +32,7 @@ import {
 import { getAgentExecutor } from './agent/agent-executor';
 import { cleanupBackupHandlers, registerBackupHandlers } from './transfer/backup';
 import { cleanupSyncHandlers, getSyncService, registerSyncHandlers } from './sync/sync-service';
-import { cleanupTransferHandlers, registerTransferHandlers } from './transfer/files';
+import { cleanupTransferHandlers, copyPickedAttachment, registerTransferHandlers } from './transfer/files';
 import { cleanupPaperHandlers, registerPaperHandlers } from './transfer/paper';
 import { cleanupOrganizeHandlers, getOrganizeScheduler, registerOrganizeHandlers } from './agent/organize-schedule';
 import { initializeTray } from './tray/tray-manager';
@@ -355,6 +355,13 @@ function setupIPC(checkForUpdates?: () => Promise<void>) {
       throw new Error('检查更新请求来源无效');
     }
     return checkForUpdates?.();
+  });
+  ipcMain.handle('transfer:copyPickedAttachment', (event, source: unknown, workspaceId: unknown) => {
+    const frame = event.senderFrame;
+    if (!frame?.url || frame !== event.sender.mainFrame || !BrowserWindow.fromWebContents(event.sender) || !isAppEntry(frame.url)) {
+      throw new Error('文件导入请求来源无效');
+    }
+    return copyPickedAttachment(source, workspaceId);
   });
 
   // =====================================

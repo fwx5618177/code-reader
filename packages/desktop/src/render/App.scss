@@ -383,6 +383,19 @@
   z-index: $z-modal;
 }
 
+.app-import-issue {
+  max-height: 45vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+
+  button {
+    float: right;
+    margin-left: var(--spacing-3);
+    color: var(--text-secondary);
+  }
+}
+
 // ================================
 // Reading Mode Content
 // ================================

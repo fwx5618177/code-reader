@@ -67,6 +67,7 @@ export interface KnowledgeWorkspaceProps {
   /** 打开快速输入 */
   onQuickCapture: () => void;
   onCollectImages?: (images: File[], targetId?: string) => void;
+  onDropFiles?: (files: File[], folderId?: string) => void;
   onImportFiles: () => void;
   onOpenGuide: () => void;
   onBrowserClipper?: () => void;
@@ -100,6 +101,7 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
   onRenameItem,
   onQuickCapture,
   onCollectImages,
+  onDropFiles,
   onImportFiles,
   onOpenGuide,
   onBrowserClipper,
@@ -323,19 +325,24 @@ const KnowledgeWorkspace: React.FC<KnowledgeWorkspaceProps> = ({
 
       <div
         className={styles.content}
-        onDragOver={onCollectImages && (event => {
+        onDragOver={(onCollectImages || onDropFiles) && (event => {
           if (!event.dataTransfer.types.includes('Files')) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = 'copy';
         })}
-        onDrop={onCollectImages && (event => {
+        onDrop={(onCollectImages || onDropFiles) && (event => {
           if (!event.dataTransfer.types.includes('Files')) return;
           event.preventDefault();
+          const files = Array.from(event.dataTransfer.files);
           const images = imageFilesOf(event.dataTransfer);
+          if (files.length && (files.length !== images.length || !onCollectImages)) {
+            onDropFiles?.(files, scope.folderId);
+            return;
+          }
           const target = event.target instanceof Element
             ? event.target.closest<HTMLElement>('[data-knowledge-item]')?.dataset.knowledgeItem
             : undefined;
-          if (images.length) onCollectImages(images, target ?? selectedItemId);
+          if (images.length) onCollectImages?.(images, target ?? selectedItemId);
         })}
       >
         <main className={styles.main}>

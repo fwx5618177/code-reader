@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useReducer, useRef } from 'react';
 import Layout from './components/Layout';
-import QuickInput, { QuickInputData } from './components/QuickInput';
+import QuickInput, { type QuickInputData, type QuickInputRetry } from './components/QuickInput';
 import { appendImageEmbeds, importNoteImages, isImageFile } from './lib/knowledge/note-images';
 import { BrowserClipperInbox } from './components/BrowserClipperInbox';
 import { useBrowserClips } from './components/BrowserClipperInbox/use-browser-clips';
@@ -92,7 +92,7 @@ import { useDesktopVaultQuery } from './lib/vault-query/use-vault-query';
 import { notifyKnowledgeChanged, onKnowledgeChanged } from './lib/knowledge/changes';
 import { FILE_CONFLICT_COPY_SAVED } from '../shared/document-write';
 import { refreshAfterSync } from './lib/sync/refresh';
-import { captureQuickInput, requestProcessing } from './lib/knowledge/service';
+import { captureQuickInputBatch, requestProcessing } from './lib/knowledge/service';
 import { knowledgeRepository } from './lib/knowledge/repository';
 import { syncFolderNoteProperties, syncTagsFromFrontMatter, writeBackAgentTags } from './lib/knowledge/front-matter-tags';
 import { SMART_FOLDER_PRESETS } from './lib/knowledge/filter-rules';
@@ -176,6 +176,9 @@ const App: React.FC = () => {
   // Local UI state
   const [explorerExpanded, setExplorerExpanded] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
+  const captureRunning = useRef(false);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number }>();
+  const [importIssue, setImportIssue] = useState<string>();
   const [browserClipperOpen, setBrowserClipperOpen] = useState(false);
   const [bookmarks, setBookmarks] = useState<{ scope: string; seed?: BookmarkTarget }>();
   const [bookmarkedQuery, setBookmarkedQuery] = useState<{ query: string; display?: BookmarkSearchDisplay }>();
@@ -745,28 +748,56 @@ const App: React.FC = () => {
 
   // 处理快速输入提交：写入知识库并提交 Agent 处理
   const handleQuickInputSubmit = useCallback(
-    async (data: QuickInputData) => {
+    async (data: QuickInputData): Promise<QuickInputRetry | undefined> => {
+      if (captureRunning.current) throw new Error('已有一批文件正在导入，请等待完成。');
       const folderId = data.folderId ?? (appState.mode === 'knowledge'
         ? kb.folders.find(folder => folder.id === selectedFolderId)?.id
         : undefined);
-      const { item, processing, warning } = await captureQuickInput({ ...data, folderId });
-      await kb.reload();
-      setSelectedKnowledgeItemId(item.id);
-      if (appState.mode === 'knowledge' && (item.type === 'image' || (item.type === 'note' && data.attachments?.some(isImageFile)))) {
-        setKnowledgeDetailsRequest({ id: item.id, content: true });
-      }
-      if (warning) {
-        setNotice(warning);
-      } else if (processing === 'no-provider') {
-        setNotice('已保存。尚未配置 AI 服务商，摘要与标签不会自动生成（设置 → AI 服务）');
-      } else if (processing === 'submitted') {
-        setNotice('已保存，AI 正在后台整理…');
-      } else {
-        setNotice('已保存');
+      captureRunning.current = true;
+      setImportIssue(undefined);
+      try {
+        const { saved, failures, primarySaved } = await captureQuickInputBatch({ ...data, folderId }, (done, total) => {
+          if (total > 1 || data.type === 'file') setImportProgress({ done, total });
+        });
+        const first = saved[0];
+        if (first) {
+          await kb.reload();
+          const { item } = first;
+          setSelectedKnowledgeItemId(item.id);
+          if (appState.mode === 'knowledge' && (item.type === 'image' || (item.type === 'note' && data.attachments?.some(isImageFile)))) {
+            setKnowledgeDetailsRequest({ id: item.id, content: true });
+          }
+        }
+        if (failures.length) {
+          const files = failures.flatMap(failure => failure.files);
+          const message = [
+            `已保存 ${saved.length} 条，${failures.length} 项未保存。`,
+            ...failures.map(failure => `${failure.label}：${failure.error}`),
+          ].join('\n');
+          if (!files.length) throw new Error(failures[0].error);
+          return { files, message, keepDraft: !primarySaved };
+        }
+        const warnings = saved.filter(result => result.warning).length;
+        if (saved.length > 1) setNotice(`已导入 ${saved.length} 个文件${warnings ? `，${warnings} 个文件的正文提取或整理有提示` : ''}`);
+        else if (first?.warning) setNotice(first.warning);
+        else if (first?.processing === 'no-provider') setNotice('已保存。尚未配置 AI 服务商，摘要与标签不会自动生成（设置 → AI 服务）');
+        else if (first?.processing === 'submitted') setNotice('已保存，AI 正在后台整理…');
+        else setNotice('已保存');
+        return undefined;
+      } finally {
+        captureRunning.current = false;
+        setImportProgress(undefined);
       }
     },
     [appState.mode, kb.folders, kb.reload, selectedFolderId]
   );
+
+  const importDroppedFiles = useCallback((files: File[], folderId?: string) => {
+    if (folderId) setSelectedFolderId(folderId);
+    void handleQuickInputSubmit({ type: 'file', content: '', attachments: files, folderId }).then(result => {
+      if (result) setImportIssue(result.message);
+    }).catch(error => setImportIssue(ipcErrorMessage(error)));
+  }, [handleQuickInputSubmit]);
 
   const imageImports = useRef(Promise.resolve());
   const openImageCapture = useCallback((images: File[], targetId?: string) => {
@@ -1599,6 +1630,7 @@ const App: React.FC = () => {
             onEditFolder={handleEditFolder}
             onDeleteFolder={handleDeleteFolder}
             onDropItem={handleDropItemOnFolder}
+            onDropFiles={appState.quickInputOpen || appState.settingsOpen ? undefined : importDroppedFiles}
             onMoveFolder={handleMoveFolder}
             canMoveFolder={canMoveFolder}
           />
@@ -1873,6 +1905,7 @@ const App: React.FC = () => {
               onRenameItem={handleRenameItem}
               onQuickCapture={() => dispatch({ type: 'OPEN_QUICK_INPUT', payload: 'text' })}
               onCollectImages={appState.quickInputOpen || appState.settingsOpen ? undefined : openImageCapture}
+              onDropFiles={appState.quickInputOpen || appState.settingsOpen ? undefined : importDroppedFiles}
               onImportFiles={() => dispatch({ type: 'OPEN_QUICK_INPUT', payload: 'file' })}
               onOpenGuide={handleOpenUserGuide}
               onBrowserClipper={() => { browserClips.refresh(); setBrowserClipperOpen(true); }}
@@ -1953,7 +1986,14 @@ const App: React.FC = () => {
   };
 
   // 轻提示：普通布局与专注模式共用（如重命名后更新链接数的反馈在专注模式中也要可见）
-  const noticeBar = notice ? (
+  const noticeBar = importProgress ? (
+    <div className="app-notice" role="status">正在导入文件 · {importProgress.done} / {importProgress.total}</div>
+  ) : importIssue ? (
+    <div className="app-notice app-import-issue" role="alert">
+      <button type="button" aria-label="关闭导入结果" onClick={() => setImportIssue(undefined)}><X size={16} /></button>
+      <p>{importIssue}</p>
+    </div>
+  ) : notice ? (
     <div className="app-notice" role="status">
       {notice}
     </div>
