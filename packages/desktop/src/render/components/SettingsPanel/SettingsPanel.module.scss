@@ -414,8 +414,22 @@
 // ================================
 
 .providerDetails {
+  min-width: 0;
+  margin: 0;
   padding: var(--spacing-3) var(--spacing-4);
+  border: 0;
   border-top: 1px solid var(--border-subtle);
+}
+
+.providerFeedback {
+  margin-top: var(--spacing-2);
+  font-size: var(--font-size-sm);
+  color: var(--color-success);
+  overflow-wrap: anywhere;
+
+  &[role='alert'] {
+    color: var(--color-error);
+  }
 }
 
 .detailRow {

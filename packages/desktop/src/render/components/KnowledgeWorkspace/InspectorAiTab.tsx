@@ -96,7 +96,13 @@ export const InspectorAiTab: React.FC<InspectorAiTabProps> = ({ item, activity, 
       {status === 'error' && (
         <div className={styles.hint} data-kind="error" role="alert">
           <AlertCircle size={13} />
-          <span>{failedTask ? `${TASK_LABELS[failedTask.type]}失败。 ${describeAiError(failedTask.error)}` : '上次 AI 处理失败，可以重新处理。'}</span>
+          <span>
+            {failureStatus === 401
+              ? '上次请求认证失败（401）。请检查对应默认服务的 API Key，测试连接成功后点击「重新处理」。'
+              : failedTask
+                ? `${TASK_LABELS[failedTask.type]}失败。 ${describeAiError(failedTask.error)}`
+                : '上次 AI 处理失败，可以重新处理。'}
+          </span>
           {needsSettings && (
             <button type="button" className={styles.linkButton} onClick={onOpenSettings}>
               <Settings size={12} />

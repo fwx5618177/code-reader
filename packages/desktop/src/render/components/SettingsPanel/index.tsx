@@ -37,7 +37,6 @@ import {
   aiConfigService,
   type AIConfigSnapshot,
   type AIConnectionTestResult,
-  type AIProviderUpdate,
   type AIProviderView,
 } from '../../services/aiConfigService';
 import { settingsService } from '../../services/settingsService';
@@ -95,7 +94,6 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, pagePrev
   const [activeTab, setActiveTab] = useState<SettingsTab>('ai');
   const aiConfig = useSyncExternalStore(aiConfigService.subscribe, aiConfigService.getSnapshot);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
-  const [testResults, setTestResults] = useState<Map<string, AIConnectionTestResult>>(new Map());
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showAddProvider, setShowAddProvider] = useState(false);
@@ -143,11 +141,6 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, pagePrev
   // Provider 管理
   // ================================
 
-  const handleTestProvider = useCallback(async (providerId: string) => {
-    const result = await aiConfigService.testConnection(providerId);
-    setTestResults((prev) => new Map(prev).set(providerId, result));
-  }, []);
-
   const handleDeleteProvider = (provider: AIProviderView) => {
     setConfirmDialog({
       isOpen: true,
@@ -159,9 +152,6 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, pagePrev
       },
     });
   };
-
-  const handleSaveProvider = (providerId: string, updates: AIProviderUpdate) =>
-    runAction(() => aiConfigService.updateProvider(providerId, updates));
 
   const handleAutoProcessingChange = (key: AutoProcessingKey, checked: boolean) =>
     runAction(async () => setAppSettings(await settingsService.update({ [key]: checked })));
@@ -231,10 +221,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, pagePrev
             {!isLoading && activeTab === 'ai' && (
               <AISettingsTab
                 config={aiConfig}
-                testResults={testResults}
                 appSettings={appSettings}
-                onTest={handleTestProvider}
-                onSave={handleSaveProvider}
                 onDelete={handleDeleteProvider}
                 onSetDefault={(id) => runAction(() => aiConfigService.setDefaultProvider(id))}
                 onSetDefaultEmbedding={(id) =>
@@ -313,10 +300,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ isOpen, onClose, pagePrev
 
 interface AISettingsTabProps {
   config: AIConfigSnapshot;
-  testResults: Map<string, AIConnectionTestResult>;
   appSettings: AppSettings | null;
-  onTest: (id: string) => Promise<void>;
-  onSave: (id: string, updates: AIProviderUpdate) => Promise<void>;
   onDelete: (provider: AIProviderView) => void;
   onSetDefault: (id: string) => void;
   onSetDefaultEmbedding: (id: string) => void;
@@ -326,10 +310,7 @@ interface AISettingsTabProps {
 
 const AISettingsTab: React.FC<AISettingsTabProps> = ({
   config,
-  testResults,
   appSettings,
-  onTest,
-  onSave,
   onDelete,
   onSetDefault,
   onSetDefaultEmbedding,
@@ -369,9 +350,6 @@ const AISettingsTab: React.FC<AISettingsTabProps> = ({
                 isDefault={provider.id === config.defaultProviderId}
                 isDefaultEmbedding={provider.id === config.defaultEmbeddingProviderId}
                 isDefaultTranscription={provider.id === config.defaultTranscriptionProviderId}
-                testResult={testResults.get(provider.id)}
-                onTest={() => onTest(provider.id)}
-                onSave={(updates) => onSave(provider.id, updates)}
                 onDelete={() => onDelete(provider)}
                 onSetDefault={() => onSetDefault(provider.id)}
                 onSetDefaultEmbedding={() => onSetDefaultEmbedding(provider.id)}
@@ -557,14 +535,16 @@ const toDraft = (provider: AIProviderView): ProviderDraft => ({
 const isDraftDirty = (draft: ProviderDraft, saved: ProviderDraft): boolean =>
   (Object.keys(draft) as Array<keyof ProviderDraft>).some((key) => draft[key] !== saved[key]);
 
+type ProviderAction =
+  | { status: 'idle' | 'saving' | 'saved' | 'testing' }
+  | { status: 'saveFailed'; message: string }
+  | { status: 'tested'; result: AIConnectionTestResult };
+
 interface ProviderCardProps {
   provider: AIProviderView;
   isDefault: boolean;
   isDefaultEmbedding: boolean;
   isDefaultTranscription: boolean;
-  testResult?: AIConnectionTestResult;
-  onTest: () => Promise<void>;
-  onSave: (updates: AIProviderUpdate) => Promise<void>;
   onDelete: () => void;
   onSetDefault: () => void;
   onSetDefaultEmbedding: () => void;
@@ -575,16 +555,15 @@ const ProviderCard: React.FC<ProviderCardProps> = ({
   isDefault,
   isDefaultEmbedding,
   isDefaultTranscription,
-  testResult,
-  onTest,
-  onSave,
   onDelete,
   onSetDefault,
   onSetDefaultEmbedding,
 }) => {
   const [isExpanded, setIsExpanded] = useState(false);
-  const [isTesting, setIsTesting] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  const [action, setAction] = useState<ProviderAction>({ status: 'idle' });
+  const isSaving = action.status === 'saving';
+  const isTesting = action.status === 'testing';
+  const testResult = action.status === 'tested' ? action.result : undefined;
   const [showApiKey, setShowApiKey] = useState(false);
   const [draft, setDraft] = useState<ProviderDraft>(() => toDraft(provider));
   const savedDraft = toDraft(provider);
@@ -598,25 +577,37 @@ const ProviderCard: React.FC<ProviderCardProps> = ({
   const isDirty = isDraftDirty(draft, savedDraft);
 
   const updateDraft = <K extends keyof ProviderDraft>(key: K, value: ProviderDraft[K]) => {
+    setAction({ status: 'idle' });
     setDraft((prev) => ({ ...prev, [key]: value }));
   };
 
-  const handleTest = async () => {
-    setIsTesting(true);
+  const handleSave = async (): Promise<boolean> => {
+    setAction({ status: 'saving' });
     try {
-      await onTest();
-    } finally {
-      setIsTesting(false);
+      const saved = await aiConfigService.updateProvider(provider.id, draft);
+      // 快照不含密钥，仅换密钥时 savedDraftKey 不变，也要显式清空明文和未保存状态。
+      setDraft(toDraft(saved));
+      setShowApiKey(false);
+      setAction({ status: 'saved' });
+      return true;
+    } catch (error) {
+      setAction({ status: 'saveFailed', message: toErrorMessage(error) });
+      return false;
     }
   };
 
-  const handleSave = async () => {
-    setIsSaving(true);
+  const handleTest = async () => {
+    if (isDirty && !(await handleSave())) return;
+    const pending: ProviderAction = { status: 'testing' };
+    setAction(pending);
+    let result: AIConnectionTestResult;
     try {
-      await onSave(draft);
-    } finally {
-      setIsSaving(false);
+      result = await aiConfigService.testConnection(provider.id);
+    } catch (error) {
+      result = { success: false, error: toErrorMessage(error) };
     }
+    // 请求期间允许继续修改，旧请求的结果不能覆盖新草稿或下一次测试。
+    setAction((current) => current === pending ? { status: 'tested', result } : current);
   };
 
   const badges = [
@@ -660,7 +651,7 @@ const ProviderCard: React.FC<ProviderCardProps> = ({
       </div>
 
       {isExpanded && (
-        <div className={styles.providerDetails}>
+        <fieldset className={styles.providerDetails} disabled={isSaving} aria-label={provider.name}>
           <div className={styles.detailRow}>
             <label className={styles.detailLabel}>启用</label>
             <label className={styles.toggle}>
@@ -730,19 +721,18 @@ const ProviderCard: React.FC<ProviderCardProps> = ({
             <button
               className={`${styles.actionButton} ${styles.saveBtn}`}
               onClick={handleSave}
-              disabled={!isDirty || isSaving}
+              disabled={!isDirty}
             >
               <Save size={14} />
-              <span>{isSaving ? '保存中...' : '保存'}</span>
+              <span>{isSaving ? '保存中...' : action.status === 'saved' ? '已保存' : '保存'}</span>
             </button>
             <button
               className={`${styles.actionButton} ${styles.testBtn}`}
               onClick={handleTest}
-              disabled={isTesting || isDirty}
-              title={isDirty ? '请先保存修改' : undefined}
+              disabled={isTesting}
             >
               <RefreshCw size={14} className={isTesting ? styles.testBtnSpinning : ''} />
-              <span>{isTesting ? '测试中...' : '测试连接'}</span>
+              <span>{isTesting ? '测试中...' : isDirty ? '保存并测试' : '测试连接'}</span>
             </button>
             {!isDefault && (
               <button
@@ -767,7 +757,22 @@ const ProviderCard: React.FC<ProviderCardProps> = ({
               <span>删除</span>
             </button>
           </div>
-        </div>
+          {action.status === 'saved' && (
+            <div className={styles.providerFeedback} role="status">已保存。点击「测试连接」验证配置。</div>
+          )}
+          {action.status === 'saveFailed' && (
+            <div className={styles.providerFeedback} role="alert">保存失败。{action.message}</div>
+          )}
+          {testResult && (
+            <div className={styles.providerFeedback} role={testResult.success ? 'status' : 'alert'}>
+              {testResult.success
+                ? isDefault
+                  ? '连接成功。可以回到条目点击「重新处理」。'
+                  : '连接成功。要用于 AI 解读，请启用并设为对话默认。'
+                : `已保存的配置连接失败。${testResult.error ?? '请检查服务地址和密钥。'}`}
+            </div>
+          )}
+        </fieldset>
       )}
     </div>
   );

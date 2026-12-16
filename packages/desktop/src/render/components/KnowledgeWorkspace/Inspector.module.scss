@@ -382,6 +382,10 @@
     min-width: 0;
   }
 
+  &:has(.linkButton) span {
+    flex-basis: 16em;
+  }
+
   &[data-kind='info'] {
     background-color: var(--color-info-bg);
     color: var(--color-info);

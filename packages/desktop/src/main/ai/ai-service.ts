@@ -9,12 +9,13 @@ import Anthropic from '@anthropic-ai/sdk';
 import { app } from 'electron';
 import { join } from 'path';
 import { randomUUID } from 'crypto';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'fs';
 import { readLegacyAIConfig } from './legacy-config';
 import { describeAiError } from '../../shared/ai-errors';
 import { isOfficialDeepSeekUrl } from '../../shared/deepseek';
 import {
   isAIProviderType,
+  normalizeProviderApiKey,
   normalizeProviderBaseUrl,
   normalizeProviderChatModel,
   providerRequiresApiKey,
@@ -185,7 +186,7 @@ class AIConfigManager {
    */
   private normalizeStoredProviders(): void {
     let changed = false;
-    this.config.providers = this.config.providers.map((provider) => {
+    const providers = this.config.providers.map((provider) => {
       const baseUrl = normalizeProviderBaseUrl(provider.type, provider.baseUrl);
       const defaultModel = normalizeProviderChatModel(provider.type, baseUrl, provider.defaultModel);
       if (baseUrl === provider.baseUrl && defaultModel === provider.defaultModel) return provider;
@@ -193,7 +194,7 @@ class AIConfigManager {
       return { ...provider, baseUrl, defaultModel };
     });
     if (changed) {
-      this.saveConfig();
+      this.saveConfig({ providers });
     }
   }
 
@@ -209,10 +210,11 @@ class AIConfigManager {
 
     try {
       const imported = readLegacyAIConfig(readFileSync(legacyPath, 'utf-8'));
-      this.config.providers = imported.providers;
-      this.config.defaultProviderId = imported.defaultProviderId;
-      this.config.defaultTranscriptionProviderId = imported.defaultTranscriptionProviderId;
-      this.saveConfig();
+      this.saveConfig({
+        providers: imported.providers,
+        defaultProviderId: imported.defaultProviderId,
+        defaultTranscriptionProviderId: imported.defaultTranscriptionProviderId,
+      });
       renameSync(legacyPath, join(userDataPath, 'ai-config.legacy.json'));
       console.log(`[AIConfig] Imported ${imported.providers.length} provider(s) from legacy config`);
       if (imported.skipped.length > 0) {
@@ -242,12 +244,20 @@ class AIConfigManager {
     };
   }
 
-  saveConfig(): void {
+  /** 写入成功后再切换内存配置，失败时保留原文件、密钥及对应的客户端。 */
+  private saveConfig(changes: Partial<AIConfigFile>): void {
+    const next = { ...this.config, ...changes, updatedAt: new Date().toISOString() };
+    const tempPath = `${this.configPath}.${randomUUID()}.tmp`;
     try {
-      this.config.updatedAt = new Date().toISOString();
-      writeFileSync(this.configPath, JSON.stringify(this.config, null, 2), 'utf-8');
+      writeFileSync(tempPath, JSON.stringify(next, null, 2), { flag: 'wx', mode: 0o600 });
+      renameSync(tempPath, this.configPath);
+      this.config = next;
     } catch (error) {
-      console.error('[AIConfig] Failed to save config:', error);
+      try {
+        rmSync(tempPath, { force: true });
+      } catch (cleanupError) {
+        console.error('[AIConfig] Failed to remove temporary config:', cleanupError);
+      }
       throw error;
     }
   }
@@ -297,7 +307,7 @@ class AIConfigManager {
       type: input.type,
       name: requireName(input.name),
       baseUrl,
-      apiKey: normalizeOptional(input.apiKey),
+      apiKey: normalizeProviderApiKey(input.type, baseUrl, input.apiKey),
       isEnabled: input.isEnabled,
       defaultModel: normalizeProviderChatModel(input.type, baseUrl, normalizeOptional(input.defaultModel)),
       embeddingModel: normalizeOptional(input.embeddingModel),
@@ -305,8 +315,7 @@ class AIConfigManager {
       settings: input.settings,
     };
 
-    this.config.providers.push(provider);
-    this.saveConfig();
+    this.saveConfig({ providers: [...this.config.providers, provider] });
     return provider;
   }
 
@@ -324,7 +333,7 @@ class AIConfigManager {
     const updated: AIProviderConfig = {
       ...current,
       name: updates.name === undefined ? current.name : requireName(updates.name),
-      apiKey: normalizeOptional(updates.apiKey) ?? current.apiKey,
+      apiKey: normalizeProviderApiKey(current.type, baseUrl, updates.apiKey) ?? current.apiKey,
       isEnabled: updates.isEnabled ?? current.isEnabled,
       baseUrl,
       defaultModel: normalizeProviderChatModel(current.type, baseUrl, optional('defaultModel')),
@@ -333,45 +342,39 @@ class AIConfigManager {
       settings: updates.settings ?? current.settings,
     };
 
-    this.config.providers[index] = updated;
-    this.saveConfig();
+    const providers = [...this.config.providers];
+    providers[index] = updated;
+    this.saveConfig({ providers });
     return updated;
   }
 
   removeProvider(id: string): void {
-    this.config.providers = this.config.providers.filter((p) => p.id !== id);
-    if (this.config.defaultProviderId === id) {
-      this.config.defaultProviderId = undefined;
-    }
-    if (this.config.defaultEmbeddingProviderId === id) {
-      this.config.defaultEmbeddingProviderId = undefined;
-    }
-    if (this.config.defaultTranscriptionProviderId === id) {
-      this.config.defaultTranscriptionProviderId = undefined;
-    }
-    this.saveConfig();
+    const { providers, defaultProviderId, defaultEmbeddingProviderId, defaultTranscriptionProviderId } = this.config;
+    this.saveConfig({
+      providers: providers.filter((p) => p.id !== id),
+      defaultProviderId: defaultProviderId === id ? undefined : defaultProviderId,
+      defaultEmbeddingProviderId: defaultEmbeddingProviderId === id ? undefined : defaultEmbeddingProviderId,
+      defaultTranscriptionProviderId: defaultTranscriptionProviderId === id ? undefined : defaultTranscriptionProviderId,
+    });
   }
 
   setDefaultProvider(id: string): void {
     this.requireProvider(id);
-    this.config.defaultProviderId = id;
-    this.saveConfig();
+    this.saveConfig({ defaultProviderId: id });
   }
 
   setDefaultEmbeddingProvider(id: string): void {
     if (!this.requireProvider(id).embeddingModel) {
       throw new Error('Provider has no embedding model configured');
     }
-    this.config.defaultEmbeddingProviderId = id;
-    this.saveConfig();
+    this.saveConfig({ defaultEmbeddingProviderId: id });
   }
 
   setDefaultTranscriptionProvider(id: string): void {
     if (!this.requireProvider(id).transcriptionModel) {
       throw new Error('Provider has no transcription model configured');
     }
-    this.config.defaultTranscriptionProviderId = id;
-    this.saveConfig();
+    this.saveConfig({ defaultTranscriptionProviderId: id });
   }
 
   private requireProvider(id: string): AIProviderConfig {
@@ -451,7 +454,7 @@ export class AIService {
     let client = approvedOrigin === undefined ? this.openaiClients.get(provider.id) : undefined;
     if (!client) {
       client = new OpenAI({
-        apiKey: provider.apiKey ?? LOCAL_API_KEY_PLACEHOLDER,
+        apiKey: normalizeProviderApiKey(provider.type, provider.baseUrl, provider.apiKey) ?? LOCAL_API_KEY_PLACEHOLDER,
         baseURL: provider.baseUrl,
         ...approvedProviderTransport(approvedOrigin),
       });

@@ -55,6 +55,22 @@ export function normalizeProviderChatModel(
     : model;
 }
 
+/** 官方接口由 SDK 添加 Bearer 前缀，兼容直接粘贴的请求头，避免覆盖为脱敏值。 */
+export function normalizeProviderApiKey(
+  type: AIProviderType,
+  baseUrl: string | undefined,
+  value: string | undefined
+): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  if (type !== 'deepseek' || !isOfficialDeepSeekUrl(baseUrl)) return trimmed || undefined;
+  const key = trimmed.replace(/^(?:Authorization:\s*)?Bearer(?:\s+|$)/i, '').replace(/^(['"])(.*)\1$/, '$2');
+  if (!key || /[\s*•…]|\.{3}/.test(key)) {
+    throw new Error('请粘贴完整的 DeepSeek API Key，不能包含空格或脱敏符号。');
+  }
+  return key;
+}
+
 export interface AIProviderConfig {
   id: string;
   type: AIProviderType;
