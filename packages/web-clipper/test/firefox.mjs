@@ -231,15 +231,18 @@ try {
   assert.match(expectedOrigin, /^moz-extension:\/\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u);
   const button = await driver.command('POST', '/element', { using: 'css selector', value: `#${widget} .unified-extensions-item-action-button` });
   await driver.command('POST', `/element/${button[elementKey]}/click`, {});
-  await waitFor(() => execute(`return [...document.querySelectorAll('browser[webextension-view-type="popup"]')]
-    .some((browser) => browser.currentURI?.spec === arguments[0]);`, popupUrl), 'Firefox 剪藏弹窗');
+  // 预加载的弹窗也有相同地址。等工具栏面板显示后再绑定消息通道，避免读到被替换的浏览器。
+  const popupSelector = 'browser[webextension-view-type="popup"]';
+  const findPopup = `(url) => [...document.querySelectorAll('${popupSelector}')]
+    .find((browser) => browser.currentURI?.spec === url && browser.messageManager &&
+      browser.getBoundingClientRect().height > 0 && browser.closest('panel')?.state === 'open')`;
+  await waitFor(() => execute(`return Boolean((${findPopup})(arguments[0]));`, popupUrl), 'Firefox 剪藏弹窗');
 
   // WebDriver 标准 frame 不列出工具栏弹窗。用 Gecko 消息管理器读取已打开的远程弹窗 DOM。
   const inPopup = async (operation, ...values) => {
     const reply = await driver.command('POST', '/execute/async', { script: `
       const [url, operation, values, channel, done] = arguments;
-      const popup = [...document.querySelectorAll('browser[webextension-view-type="popup"]')]
-        .find((browser) => browser.currentURI?.spec === url);
+      const popup = (${findPopup})(url);
       if (!popup?.messageManager) { done({ error: 'Firefox 剪藏弹窗已关闭' }); return; }
       const manager = popup.messageManager;
       const finish = (data) => {
