@@ -5,7 +5,7 @@ import type { ReleaseTarget } from './code-signature';
 import { checkOfficialRelease, type OfficialUpdateCheck } from './release-feed';
 import type { PrepareUpdate, PreparedUpdate } from './release-installer';
 import { retryUpdateRequest } from './update-network';
-import { UpdateDownloadPaused, type Updater } from './update-service';
+import { UPDATE_WITHOUT_INSTALL, UpdateDownloadPaused, type Updater } from './update-service';
 import { UpdateTransfer, type DownloadActivity } from './update-transfer';
 import { createUpdateAssetFetch } from './updater-transport';
 
@@ -50,14 +50,22 @@ export function createReleaseUpdater(
             onProgress: (done, total) => { activity = { percent: (done / total) * 100 }; },
           },
         );
-        if (pending) await pending.discard();
-        const staged = await prepareInstall(archive, updateInfo.version);
+        if (pending) {
+          await pending.discard();
+          pending = undefined;
+        }
+        const staged = await prepareInstall(archive, updateInfo.version, asset.sha256, controller.signal);
+        if (!staged) {
+          await transfer.clear().catch(console.warn);
+          return UPDATE_WITHOUT_INSTALL;
+        }
         if (controller.signal.aborted) {
           await staged.discard().catch(console.warn);
           controller.signal.throwIfAborted();
         }
         pending = staged;
         await transfer.clear().catch(console.warn);
+        return undefined;
       } catch (error) {
         controller.signal.throwIfAborted();
         throw error;

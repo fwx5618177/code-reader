@@ -1,10 +1,11 @@
 import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, copyFile, lstat, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { access, copyFile, lstat, mkdtemp, realpath, rm, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { app, shell } from 'electron';
 import { appBundlePath, type ReleaseTarget } from './code-signature';
+import { stagePortableUpdate } from './portable-update';
 
 const run = promisify(execFile);
 const STAGE_PREFIX = '.code-reader-update-';
@@ -15,7 +16,9 @@ export interface PreparedUpdate {
   discard(): Promise<void>;
 }
 
-export type PrepareUpdate = (archive: string, version: string) => Promise<PreparedUpdate>;
+export type PrepareUpdate = (
+  archive: string, version: string, sha256: string, signal: AbortSignal,
+) => Promise<PreparedUpdate | undefined>;
 export type QuitForUpdate = (launch: () => Promise<void>) => Promise<void>;
 
 export function updateFailureFile(): string {
@@ -108,9 +111,9 @@ async function prepareMac(archive: string, version: string, bundle: string, quit
 const WINDOWS_INSTALL = String.raw`
 $ErrorActionPreference = 'Stop'
 $target = $env:CODEREADER_UPDATE_TARGET
-$stage = $env:CODEREADER_UPDATE_STAGE
-$installer = Join-Path $stage 'update.exe'
-$backup = Join-Path $stage 'previous.exe'
+$installer = $env:CODEREADER_UPDATE_INSTALLER
+$portable = $env:CODEREADER_UPDATE_MODE -eq 'portable'
+$backup = "$installer.bak"
 $swapped = $false
 $retainBackup = $false
 $canRelaunch = $false
@@ -120,62 +123,104 @@ try {
   [Console]::Out.Flush()
   if ($parent -and !$parent.WaitForExit(120000)) { throw 'The previous instance is still running.' }
   $canRelaunch = $true
-  if ($env:CODEREADER_UPDATE_MODE -eq 'portable') {
+  if ($portable) {
+    $renameOnly = $false
     # 便携启动器会在应用进程退出后再释放自身文件句柄。
     for ($i = 0; $i -lt 80; $i++) {
       try {
-        [IO.File]::Replace($installer, $target, $backup)
+        if ($renameOnly) {
+          # 部分共享服务仅支持普通重命名。两次移动均禁止覆盖已有文件。
+          [IO.File]::Move($target, $backup)
+          [IO.File]::Move($installer, $target)
+        } else {
+          [IO.File]::Replace($installer, $target, $backup)
+        }
         $swapped = $true
         break
-      } catch [IO.IOException] {
-        if ($i -eq 79) { throw }
+      } catch {
+        $cause = $_.Exception.GetBaseException()
+        $code = $cause.HResult -band 0xffff
+        # ReplaceFile 部分失败时旧文件可能已移到备份，不能再次替换。
+        if ($i -eq 79 -or [IO.File]::Exists($backup)) { throw }
+        if (!$renameOnly -and ($cause -is [NotSupportedException] -or $code -in 1, 50, 87, 1175, 1176)) {
+          $renameOnly = $true
+          continue
+        }
+        if ($code -notin 5, 32, 33) { throw }
         Start-Sleep -Milliseconds 250
       }
     }
+    # 共享目录中的临时文件可能在退出期间变化，启动前再次核对官方摘要。
+    if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $env:CODEREADER_UPDATE_SHA256) {
+      throw '新版便携程序校验失败。'
+    }
     Start-Process -FilePath $target
+    Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
   } else {
     $process = Start-Process -FilePath $installer -ArgumentList '--updated','/S','--force-run' -PassThru -Wait
     if ($process.ExitCode -ne 0) { throw "Installer exited with code $($process.ExitCode)." }
   }
 } catch {
   $failure = $_.Exception.Message
-  if ($swapped) {
-    try { [IO.File]::Replace($backup, $target, $null) }
-    catch { $retainBackup = $true; $failure += " Rollback failed. Backup: $backup" }
+  if ($portable) {
+    $failure = "便携版更新失败。请检查共享盘连接、写入权限及其他设备是否仍在运行此程序。$failure"
+    if ($swapped -or [IO.File]::Exists($backup)) {
+      try {
+        if ($swapped) { [IO.File]::Move($target, $installer) }
+        [IO.File]::Move($backup, $target)
+      } catch {
+        $retainBackup = $true
+        $failure = "无法自动恢复，请保留并检查备份 $backup 。$failure"
+      }
+    }
   }
   [IO.File]::WriteAllText($env:CODEREADER_UPDATE_REPORT, $failure)
   if ($canRelaunch -and !$retainBackup) { Start-Process -FilePath $target -ErrorAction SilentlyContinue }
 } finally {
-  if (!$retainBackup) {
-    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+  if ($portable) {
+    if (!$retainBackup) { [IO.File]::Delete($installer) }
+  } else {
+    [IO.File]::Delete($installer)
+    [IO.Directory]::Delete([IO.Path]::GetDirectoryName($installer))
   }
 }
 `;
 
 async function prepareWindows(
-  archive: string, mode: 'portable' | 'nsis', executable: string, quit: QuitForUpdate,
-): Promise<PreparedUpdate> {
-  const parent = mode === 'portable' ? dirname(executable) : app.getPath('userData');
-  const directory = await mkdtemp(join(parent, STAGE_PREFIX));
-  try {
-    await copyFile(archive, join(directory, 'update.exe'), constants.COPYFILE_EXCL);
-    const command = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const script = Buffer.from(WINDOWS_INSTALL, 'utf16le').toString('base64');
-    return {
-      install: () => quit(() => launchDetached(command, ['-NoProfile', '-NonInteractive', '-EncodedCommand', script], {
-        ...process.env,
-        CODEREADER_UPDATE_PID: String(process.pid),
-        CODEREADER_UPDATE_MODE: mode,
-        CODEREADER_UPDATE_TARGET: executable,
-        CODEREADER_UPDATE_STAGE: directory,
-        CODEREADER_UPDATE_REPORT: updateFailureFile(),
-      })),
-      discard: () => removeStage(directory),
-    };
-  } catch (error) {
-    await removeStage(directory).catch(console.warn);
-    throw error;
+  archive: string, mode: 'portable' | 'nsis', executable: string, quit: QuitForUpdate, sha256: string, signal: AbortSignal,
+): Promise<PreparedUpdate | undefined> {
+  let installer: string;
+  let discard: () => Promise<void>;
+  if (mode === 'portable') {
+    const staged = await stagePortableUpdate(archive, executable, sha256, signal);
+    if (!staged) return;
+    installer = staged;
+    discard = () => unlink(staged);
+  } else {
+    const directory = await mkdtemp(join(app.getPath('userData'), STAGE_PREFIX));
+    installer = join(directory, 'update.exe');
+    discard = () => removeStage(directory);
+    try {
+      await copyFile(archive, installer, constants.COPYFILE_EXCL);
+    } catch (error) {
+      await discard().catch(console.warn);
+      throw error;
+    }
   }
+  const command = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = Buffer.from(WINDOWS_INSTALL, 'utf16le').toString('base64');
+  return {
+    install: () => quit(() => launchDetached(command, ['-NoProfile', '-NonInteractive', '-EncodedCommand', script], {
+      ...process.env,
+      CODEREADER_UPDATE_PID: String(process.pid),
+      CODEREADER_UPDATE_MODE: mode,
+      CODEREADER_UPDATE_TARGET: executable,
+      CODEREADER_UPDATE_INSTALLER: installer,
+      CODEREADER_UPDATE_SHA256: sha256,
+      CODEREADER_UPDATE_REPORT: updateFailureFile(),
+    })),
+    discard,
+  };
 }
 
 async function prepareDeb(archive: string, flush: () => Promise<void>): Promise<PreparedUpdate> {
@@ -220,12 +265,12 @@ export async function findReleaseInstaller(
           dirname(wrapper) !== process.env.PORTABLE_EXECUTABLE_DIR) return;
       if (!(await lstat(wrapper).catch(() => undefined))?.isFile()) return;
       const installed = await realpath(wrapper);
-      return archive => prepareWindows(archive, 'portable', installed, quit);
+      return (archive, _, sha256, signal) => prepareWindows(archive, 'portable', installed, quit, sha256, signal);
     }
     case 'nsis': {
       const uninstaller = join(dirname(executable), `Uninstall ${basename(executable)}`);
       if (!await canAccess(uninstaller)) return;
-      return archive => prepareWindows(archive, 'nsis', executable, quit);
+      return (archive, _, sha256, signal) => prepareWindows(archive, 'nsis', executable, quit, sha256, signal);
     }
     case 'deb':
       return archive => prepareDeb(archive, flush);

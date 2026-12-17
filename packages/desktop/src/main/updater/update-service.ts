@@ -30,6 +30,9 @@ export class UpdateDownloadPaused extends Error {
   }
 }
 
+/** 便携版不能原地更新，已由用户选择另存或取消，保持当前应用运行。 */
+export const UPDATE_WITHOUT_INSTALL = Symbol('update-without-install');
+
 export interface UpdateMessage {
   type: 'info' | 'warning' | 'error';
   message: string;
@@ -138,7 +141,11 @@ export function createUpdateService(deps: UpdateServiceDeps): UpdateService {
     try {
       for (;;) {
         try {
-          await updater.downloadUpdate();
+          if (await updater.downloadUpdate() === UPDATE_WITHOUT_INSTALL) {
+            postponed.add(version);
+            pausedVersion = '';
+            return;
+          }
           break;
         } catch (error) {
           if (error instanceof UpdateDownloadPaused) {

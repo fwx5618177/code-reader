@@ -110,7 +110,7 @@ async function writeState(path: string, state: PartialState): Promise<void> {
   await rename(temp, path);
 }
 
-async function verifiedFile(path: string, checksum: DownloadChecksum, signal: AbortSignal): Promise<boolean> {
+export async function verifiedFile(path: string, checksum: DownloadChecksum, signal: AbortSignal): Promise<boolean> {
   const digest = createHash(checksum.algorithm);
   for await (const chunk of createReadStream(path, { signal })) digest.update(chunk);
   return digest.digest(checksum.algorithm === 'sha512' ? 'base64' : 'hex') === checksum.value;
