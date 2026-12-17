@@ -316,7 +316,8 @@ try {
     }
     fixture.closeAllConnections();
     await new Promise((resolve) => fixture.close(resolve));
-    await rm(profile, { force: true, recursive: true });
+    // Chrome 主进程退出后，辅助进程仍可能短暂写入 Default 目录。
+    await rm(profile, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 });
   } finally {
     process.off('SIGTERM', terminate);
     process.off('SIGINT', cancel);
